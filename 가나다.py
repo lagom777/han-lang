@@ -16,7 +16,7 @@ import random as _random
 import json as _json
 import urllib.request
 import unicodedata
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 
 
 class HanError(Exception):
@@ -437,6 +437,33 @@ def 참인가(v):
     return not (v is False or v is None or v == 0)
 
 
+_타입이름 = {'list': '목록', 'dict': '사전'}
+_너무김 = "결과가 너무 깁니다 — 담을 수 있는 문자열·목록 길이를 넘었습니다"
+_최대길이 = 0x7fffffff              # 문자열·목록 길이 상한(C 구현과 같은 값)
+
+
+def _키확인(k):
+    """목록·사전은 사전 키가 될 수 없다. 그냥 두면 파이썬의 TypeError 가 그대로 새어 나갔다."""
+    if isinstance(k, (list, dict)):
+        raise HanError(f"사전 키로 쓸 수 없는 값입니다: {_타입이름[type(k).__name__]}")
+    return k
+
+
+def _개수확인(n):
+    """만들 원소 수가 상한을 넘으면 메모리를 잡아 보기 전에 끝낸다(범위(10**12) 는 기계를 멈추게 했다)."""
+    if n > _최대길이:
+        raise HanError(_너무김)
+    return n
+
+
+def _차례합(items, 처음=0):
+    """왼쪽부터 차례로 더한다. 파이썬 3.12 부터 sum() 은 실수를 보정 합산해서 판마다 끝자리가 달랐다."""
+    acc = 처음
+    for x in items:
+        acc = acc + x
+    return acc
+
+
 class Interp:
     def __init__(self, out=None):
         self.g = Env()
@@ -598,7 +625,11 @@ class Interp:
         if t == 'list':
             return [self.eval(e, env) for e in node[1]]
         if t == 'dict':
-            return {self.eval(k, env): self.eval(v, env) for k, v in node[1]}
+            out = {}
+            for k, v in node[1]:
+                키 = self.eval(k, env); 값 = self.eval(v, env)
+                out[_키확인(키)] = 값
+            return out
         if t == 'lambda':
             return Func('<람다>', node[1], node[2], env)
         if t == 'index':
@@ -608,6 +639,9 @@ class Interp:
             s = self.eval(node[2], env) if node[2] is not None else None
             e = self.eval(node[3], env) if node[3] is not None else None
             if isinstance(obj, (list, str)):
+                for 끝값 in (s, e):         # 실수·문자열 경계는 파이썬 TypeError 로 새어 나갔다
+                    if 끝값 is not None and not isinstance(끝값, int):
+                        raise HanError("색인은 정수여야 합니다")
                 return obj[s:e]
             raise HanError("자를 수 없는 값입니다 (목록·문자열만)")
         if t == 'call':
@@ -619,10 +653,10 @@ class Interp:
             if not isinstance(i, int):
                 raise HanError("색인은 정수여야 합니다")
             if i < -len(obj) or i >= len(obj):
-                raise HanError(f"색인 범위 오류: {i}")
+                raise HanError(f"색인 범위 오류: {문자열화(i)}")
             return obj[i]
         if isinstance(obj, dict):
-            if i not in obj:
+            if _키확인(i) not in obj:
                 raise HanError(f"키 없음: {문자열화(i)}{self._키제안(obj, i)}")
             return obj[i]
         raise HanError("색인할 수 없는 값입니다")
@@ -643,11 +677,11 @@ class Interp:
             if not isinstance(i, int):
                 raise HanError("색인은 정수여야 합니다")
             if i < -len(obj) or i >= len(obj):
-                raise HanError(f"색인 범위 오류: {i}")
+                raise HanError(f"색인 범위 오류: {문자열화(i)}")
             obj[i] = v
             return
         if isinstance(obj, dict):       # 사전은 새 키 대입 허용
-            obj[i] = v
+            obj[_키확인(i)] = v
             return
         raise HanError("색인 대입할 수 없는 값입니다")
 
@@ -664,20 +698,27 @@ class Interp:
         return self.binop_vals(op, a, b)
 
     def binop_vals(self, op, a, b):             # 두 값의 셈 — 복합 대입(목록[i] += x)도 이걸 쓴다
-        if op == '+':
-            if isinstance(a, str) or isinstance(b, str):
-                return 문자열화(a) + 문자열화(b)
-            return a + b
         if op == '==':
             return a == b
         if op == '!=':
             return a != b
-        if op in ('/', '%') and b == 0:
-            raise HanError("0으로 나눌 수 없습니다")
+        수 = (int, float)                    # bool 은 int 다
+        if op in ('/', '%'):                # 수끼리만 — "틀 %d" % 값 이 파이썬 서식으로 새어 나갔다
+            if not isinstance(a, 수) or not isinstance(b, 수):
+                raise self._연산오류(op, a, b)
+            if b == 0:
+                raise HanError("0으로 나눌 수 없습니다")
         try:
+            if op == '+':
+                if isinstance(a, str) or isinstance(b, str):
+                    return 문자열화(a) + 문자열화(b)
+                return a + b
             if op == '-':
                 return a - b
             if op == '*':
+                열, 번 = (a, b) if isinstance(a, (str, list)) else (b, a)
+                if isinstance(열, (str, list)) and isinstance(번, int) and len(열) * 번 > _최대길이:
+                    raise HanError(_너무김)
                 return a * b
             if op == '/':
                 return a / b
@@ -693,6 +734,10 @@ class Interp:
                 return a >= b
         except TypeError:
             raise self._연산오류(op, a, b) from None
+        except MemoryError:
+            raise HanError(_너무김) from None
+        except OverflowError:               # 64비트를 넘는 큰 정수와 실수의 셈 — 실수에 담기지 않는다
+            raise HanError(f"'{op}' 연산의 결과가 너무 큽니다") from None
         raise HanError(f"알 수 없는 연산자 {op}")
 
     def call(self, node, env):
@@ -709,6 +754,14 @@ class Interp:
             except HanError:
                 raise
             except Exception as e:
+                글 = str(e)
+                # 빈도([[1]]) 등. 문구는 파이썬 판마다 다르다 — 3.14 는 "cannot use 'list' as a dict key
+                # (unhashable type: 'list')" — 그래서 가운데의 타입 이름만 찾는다.
+                표시 = "unhashable type: '"
+                if isinstance(e, TypeError) and 표시 in 글:
+                    타입 = 글[글.index(표시) + len(표시):].split("'")[0]
+                    if 타입 in _타입이름:
+                        raise HanError(f"사전 키로 쓸 수 없는 값입니다: {_타입이름[타입]}")
                 raise HanError(f"'{callee[1]}' 호출 오류: {e}")
         return self.apply_func(self.eval(callee, env), args)
 
@@ -755,14 +808,14 @@ def _추가(interp, args):           # 목록 끝에 값 추가
 
 
 def _합(interp, args):             # 목록 원소 합
-    return sum(args[0])
+    return _차례합(args[0])
 
 
 def _평균(interp, args):           # 평균(목록) → 산술 평균(빈 목록 오류)
     items = args[0]
     if not items:
         raise HanError('평균: 빈 목록')
-    return sum(items) / len(items)
+    return _차례합(items) / len(items)
 
 
 def _중앙값(interp, args):         # 중앙값(목록) → 정렬 후 가운데 값(짝수 개면 가운데 두 값의 평균)
@@ -778,8 +831,8 @@ def _표준편차(interp, args):       # 표준편차(목록) → 모표준편�
     items = args[0]
     if not items:
         return 0
-    m = sum(items) / len(items)
-    var = sum((x - m) ** 2 for x in items) / len(items)
+    m = _차례합(items) / len(items)
+    var = _차례합((x - m) ** 2 for x in items) / len(items)
     return math.sqrt(var)
 
 
@@ -822,10 +875,17 @@ def _최소(interp, args):
 
 def _범위(interp, args):           # 범위(끝) | 범위(시작,끝) | 범위(시작,끝,간격) → 목록
     if len(args) == 1:
-        return list(range(int(args[0])))
-    if len(args) == 2:
-        return list(range(int(args[0]), int(args[1])))
-    return list(range(int(args[0]), int(args[1]), int(args[2])))
+        칸 = range(int(args[0]))
+    elif len(args) == 2:
+        칸 = range(int(args[0]), int(args[1]))
+    else:
+        칸 = range(int(args[0]), int(args[1]), int(args[2]))
+    try:
+        개수 = len(칸)
+    except OverflowError:               # 범위(-2**63, 7) — len() 이 담지 못하는 개수
+        raise HanError(_너무김) from None
+    _개수확인(개수)
+    return list(칸)
 
 
 def _간격(interp, args):           # 간격(시작, 끝, 개수) → 시작~끝 균등 분할 개수개 값(양끝 포함, linspace)
@@ -833,6 +893,7 @@ def _간격(interp, args):           # 간격(시작, 끝, 개수) → 시작~�
     n = int(args[2]) if len(args) > 2 else 0
     if n <= 1:
         return [a] if n == 1 else []
+    _개수확인(n)
     step = (b - a) / (n - 1)
     return [a + step * i for i in range(n)]
 
@@ -1047,8 +1108,10 @@ def _절댓값(interp, args):
 
 
 def _반올림(interp, args):          # 반올림(수[, 소수자리]) — 한국식 사사오입(5는 올림, 0에서 멀어지는 방향)
-    자리 = int(args[1]) if len(args) > 1 else 0
-    결과 = Decimal(str(args[0])).quantize(Decimal(1).scaleb(-자리), rounding=ROUND_HALF_UP)
+    자리 = max(-400, min(400, int(args[1]))) if len(args) > 1 else 0   # 실수는 e±308 안 — 그 밖은 값이 같다
+    with localcontext() as 문맥:        # 기본 정밀도(28자리)로는 반올림(1.5, 30) 이 InvalidOperation 이었다
+        문맥.prec = 1000
+        결과 = Decimal(str(args[0])).quantize(Decimal(1).scaleb(-자리), rounding=ROUND_HALF_UP)
     return float(결과) if len(args) > 1 else int(결과)
 
 
@@ -1083,7 +1146,12 @@ def _제곱근(interp, args):
 
 
 def _거듭제곱(interp, args):        # 거듭제곱(밑, 지수)
-    return args[0] ** args[1]
+    밑, 지수 = args[0], args[1]
+    # (-8) ** 0.5 — 파이썬은 복소수를 돌려줘서 (6.1e-17+1j) 가 찍혔다. 셈하기 전에 막는다.
+    if (isinstance(밑, (int, float)) and isinstance(지수, float) and 밑 < 0
+            and math.isfinite(밑) and math.isfinite(지수) and 지수 != math.floor(지수)):
+        raise HanError('거듭제곱: 음수의 분수 제곱은 실수가 아닙니다')
+    return 밑 ** 지수
 
 
 def _입력(interp, args):           # 한 줄 입력받기 — 입력([프롬프트]) → 문자열, 입력이 끝나면(EOF) 없음
@@ -1267,7 +1335,7 @@ def _제이슨파싱(interp, args):      # JSON 문자열 → 값 (LLM 출력·A
 
 
 def _제이슨문자열(interp, args):    # 값 → JSON 문자열 (제이슨문자열(값[, 들여쓰기]))
-    indent = int(args[1]) if len(args) > 1 else None
+    indent = _개수확인(int(args[1])) if len(args) > 1 else None
     return _json.dumps(args[0], ensure_ascii=False, indent=indent)
 
 
@@ -1276,7 +1344,7 @@ def _변환(interp, args):           # 변환(목록, 함수) → 각 원소에 
 
 
 def _생성(interp, args):           # 생성(개수, 함수) → [함수(0), 함수(1), ..., 함수(개수-1)] (Array.from)
-    n = int(args[0])
+    n = _개수확인(int(args[0]))
     return [interp.apply_func(args[1], [i]) for i in range(n)]
 
 
@@ -1329,6 +1397,7 @@ def _최대기준(interp, args):       # 최대기준(목록, 키함수) → 키
     items = args[0]
     if not items:
         raise HanError('최대기준: 빈 목록')
+    items = list(items)                 # 다른 고차 함수처럼 문자열(글자)·사전(키)도 훑는다 — 사전을 색인으로 집던 것을 고침
     best = items[0]; bestk = interp.apply_func(args[1], [best])
     for x in items[1:]:
         k = interp.apply_func(args[1], [x])
@@ -1341,6 +1410,7 @@ def _최소기준(interp, args):       # 최소기준(목록, 키함수) → 키
     items = args[0]
     if not items:
         raise HanError('최소기준: 빈 목록')
+    items = list(items)                 # 다른 고차 함수처럼 문자열(글자)·사전(키)도 훑는다 — 사전을 색인으로 집던 것을 고침
     best = items[0]; bestk = interp.apply_func(args[1], [best])
     for x in items[1:]:
         k = interp.apply_func(args[1], [x])
@@ -1422,6 +1492,8 @@ def _누적곱(interp, args):         # 누적곱(목록) → 누적 곱 목록 
     out = []
     p = 1
     for x in args[0]:
+        if not isinstance(x, (int, float)):     # 1 * "가" 는 파이썬에서 문자열 반복이라 [가, 가] 가 나왔다
+            raise TypeError('수가 아닌 값은 곱할 수 없습니다')
         p *= x
         out.append(p)
     return out
@@ -1472,17 +1544,17 @@ def _발생(interp, args):           # 발생(메시지) → 오류 발생 (시�
 
 def _왼쪽채우기(interp, args):     # 왼쪽채우기(값, 너비[, 채움]) → 왼쪽 채워 너비 맞춤(오른쪽 정렬)
     s = 문자열화(args[0]); fill = 문자열화(args[2]) if len(args) > 2 else ' '
-    return s.rjust(int(args[1]), fill[0] if fill else ' ')
+    return s.rjust(_개수확인(int(args[1])), fill[0] if fill else ' ')
 
 
 def _오른쪽채우기(interp, args):   # 오른쪽채우기(값, 너비[, 채움]) → 오른쪽 채움(왼쪽 정렬)
     s = 문자열화(args[0]); fill = 문자열화(args[2]) if len(args) > 2 else ' '
-    return s.ljust(int(args[1]), fill[0] if fill else ' ')
+    return s.ljust(_개수확인(int(args[1])), fill[0] if fill else ' ')
 
 
 def _가운데채우기(interp, args):   # 가운데채우기(값, 너비[, 채움]) → 양쪽 채움(가운데 정렬, 홀수는 오른쪽에)
     s = 문자열화(args[0]); fill = 문자열화(args[2]) if len(args) > 2 else ' '
-    return s.center(int(args[1]), fill[0] if fill else ' ')
+    return s.center(_개수확인(int(args[1])), fill[0] if fill else ' ')
 
 
 def _교집합(interp, args):         # 교집합(가, 나) → 가에 있으면서 나에도 있는 원소(가 순서, 중복 제거)
