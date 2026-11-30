@@ -12,6 +12,8 @@
 #include <limits.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
+#include <strings.h>
+#include "unitab.h"
 
 /* ---------------------------------------------------------------- helpers */
 typedef struct { char *p; size_t n, cap; } GB;
@@ -25,6 +27,145 @@ static void gb_cz(GB *b, const char *s) { gb_put(b, s, strlen(s)); }
 static void gb_str(GB *b, Str *s) { gb_put(b, s->data, s->len); }
 static void gb_ch(GB *b, char c) { gb_put(b, &c, 1); }
 static Str *gb_done(GB *b) { return str_own(b->p, b->n); }
+
+/* ---- 유니코드 표(unitab.h — 파이썬의 자료에서 생성) 찾기 */
+static bool uni_in(const UniRange *t, int n, uint32_t cp) {
+    int lo = 0, hi = n - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (cp < t[mid].lo) hi = mid - 1;
+        else if (cp > t[mid].hi) lo = mid + 1;
+        else return true;
+    }
+    return false;
+}
+
+static uint32_t uni_pair(const UniPair *t, int n, uint32_t cp) {
+    int lo = 0, hi = n - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (cp < t[mid].from) hi = mid - 1;
+        else if (cp > t[mid].from) lo = mid + 1;
+        else return t[mid].to;
+    }
+    return cp;
+}
+
+static const char *uni_multi(const UniMulti *t, int n, uint32_t cp) {
+    for (int i = 0; i < n; i++) if (t[i].from == cp) return t[i].to;
+    return NULL;
+}
+
+/* 공백(str.isspace) — 다듬기·나누기·공백인가가 쓴다 */
+static bool is_ws_cp(uint32_t cp) {
+    if (cp < 0x80) return cp == ' ' || (cp >= 0x09 && cp <= 0x0D) || (cp >= 0x1C && cp <= 0x1F);
+    for (int i = 0; i < UNI_COUNT(UNI_SPACE); i++) if (UNI_SPACE[i] == cp) return true;
+    return false;
+}
+
+/* 글자(str.isalpha)인가. 예전엔 ASCII 밖을 거의 다 글자로 봐서 글자인가("😀") 가 참이었다. */
+static bool is_alpha_cp(uint32_t cp) {
+    if (cp < 0x80) return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z');
+    return uni_in(UNI_ALPHA, UNI_COUNT(UNI_ALPHA), cp);
+}
+
+/* 대소문자 짝(str.upper · str.lower 의 한 글자 대응). 예전엔 ASCII 만 바꿔서 대문자("é") 가 그대로였다.
+ * 여러 글자로 바뀌는 것(ß → SS)과 그리스 끝 시그마는 b_case 가 따로 본다. */
+static uint32_t cp_upper(uint32_t c) {
+    if (c < 0x80) return c >= 'a' && c <= 'z' ? c - 32 : c;
+    return uni_pair(UNI_UPPER, UNI_COUNT(UNI_UPPER), c);
+}
+
+static uint32_t cp_lower(uint32_t c) {
+    if (c < 0x80) return c >= 'A' && c <= 'Z' ? c + 32 : c;
+    return uni_pair(UNI_LOWER, UNI_COUNT(UNI_LOWER), c);
+}
+
+static bool cp_cased(uint32_t c) {
+    return cp_upper(c) != c || cp_lower(c) != c || uni_multi(UNI_UPPER_MULTI, UNI_COUNT(UNI_UPPER_MULTI), c);
+}
+
+static void gb_cp(GB *b, uint32_t cp) {
+    char u[4]; int n = 0;
+    if (cp < 0x80) u[n++] = (char)cp;
+    else if (cp < 0x800) { u[n++] = (char)(0xC0 | (cp >> 6)); u[n++] = (char)(0x80 | (cp & 0x3F)); }
+    else if (cp < 0x10000) { u[n++] = (char)(0xE0 | (cp >> 12)); u[n++] = (char)(0x80 | ((cp >> 6) & 0x3F)); u[n++] = (char)(0x80 | (cp & 0x3F)); }
+    else { u[n++] = (char)(0xF0 | (cp >> 18)); u[n++] = (char)(0x80 | ((cp >> 12) & 0x3F)); u[n++] = (char)(0x80 | ((cp >> 6) & 0x3F)); u[n++] = (char)(0x80 | (cp & 0x3F)); }
+    gb_put(b, u, (size_t)n);
+}
+
+/* i 번째 바이트에서 시작하는 글자의 바이트 수(str_cplen 과 같은 셈 — 끝을 넘지 않게 자른다) */
+static uint32_t cp_width(Str *s, uint32_t i) {
+    unsigned char c = (unsigned char)s->data[i];
+    uint32_t w = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
+    return i + w > s->len ? s->len - i : w;
+}
+
+static Str *str_strip(Str *s, int left, int right);
+
+/* 십진 숫자 하나를 읽는다: ASCII 0~9 또는 유니코드 십진 숫자(전각 １２, 아랍 ٣ …). 아니면 -1 */
+static int nd_digit(const char **pp, const char *e) {
+    const unsigned char *u = (const unsigned char *)*pp;
+    if (*pp >= e) return -1;
+    if (u[0] < 0x80) {
+        if (u[0] < '0' || u[0] > '9') return -1;
+        (*pp)++;
+        return u[0] - '0';
+    }
+    uint32_t adv, cp = utf8_dec(*pp, &adv);
+    if (*pp + adv > e) return -1;
+    int lo = 0, hi = UNI_COUNT(UNI_DIGIT_ZERO) - 1, at = -1;
+    while (lo <= hi) {                                  /* 0 의 자리에서 9칸 안이면 숫자다 */
+        int mid = (lo + hi) / 2;
+        if (UNI_DIGIT_ZERO[mid] <= cp) { at = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    if (at < 0 || cp - UNI_DIGIT_ZERO[at] > 9) return -1;
+    *pp += adv;
+    return (int)(cp - UNI_DIGIT_ZERO[at]);
+}
+
+/* 숫자 묶음: 숫자(_숫자)* — 밑줄은 숫자 사이에 하나씩만. 읽은 숫자를 ASCII 로 b 에 적는다 */
+static int nd_run(const char **pp, const char *e, GB *b) {
+    int got = 0;
+    for (;;) {
+        const char *q = *pp;
+        if (got && q < e && *q == '_') q++;
+        int d = nd_digit(&q, e);
+        if (d < 0) break;
+        gb_ch(b, (char)('0' + d));
+        *pp = q; got = 1;
+    }
+    return got;
+}
+
+/* 파이썬 int() · float() 가 받는 글만 받아 strtoll · strtod 가 읽을 ASCII 로 돌려준다(malloc, 아니면 NULL).
+ * 앞뒤 공백, 부호, 숫자 사이 밑줄(1_000), 유니코드 숫자. 실수는 소수점·지수·inf·nan 도.
+ * strtod 를 바로 쓰면 16진수("0x10")·"nan(…)" 을 받고 "1_000"·"１２" 는 못 읽어서 참조 구현과 달랐다. */
+static char *numstr_norm(Str *s, int allow_float) {
+    Str *t = str_strip(s, 1, 1);
+    const char *p = t->data, *e = t->data + t->len;
+    GB b; gb_init(&b);
+    if (p < e && (*p == '+' || *p == '-')) { if (*p == '-') gb_ch(&b, '-'); p++; }
+    if (allow_float) {
+        size_t left = (size_t)(e - p);
+        if ((left == 3 && !strncasecmp(p, "inf", 3)) || (left == 8 && !strncasecmp(p, "infinity", 8))) { gb_cz(&b, "inf"); return b.p; }
+        if (left == 3 && !strncasecmp(p, "nan", 3)) { gb_cz(&b, "nan"); return b.p; }
+    }
+    int got = nd_run(&p, e, &b);
+    if (allow_float) {
+        if (p < e && *p == '.') {
+            p++; gb_ch(&b, '.');
+            if (nd_run(&p, e, &b)) got = 1;
+        }
+        if (got && p < e && (*p == 'e' || *p == 'E')) {
+            p++; gb_ch(&b, 'e');
+            if (p < e && (*p == '+' || *p == '-')) gb_ch(&b, *p++);
+            if (!nd_run(&p, e, &b)) got = 0;
+        }
+    }
+    if (!got || p != e) { free(b.p); return NULL; }
+    return b.p;
+}
 
 static Value need_arg(Interp *it, Value *args, int n, int i, const char *fn) {
     if (i >= n) g_error(it, FMT_CALL_ERR, fn, "missing argument");
@@ -51,17 +192,11 @@ static int64_t to_int64(Interp *it, Value v, const char *fn) {
     if (v.tag == VT_BOOL) return v.as.b;
     if (v.tag == VT_FLOAT) return f2i(it, v.as.f, fn);
     if (v.tag == VT_STR) {
-        Str *s = v.as.s;
-        char *buf = malloc(s->len + 1);
-        memcpy(buf, s->data, s->len); buf[s->len] = 0;
-        char *p = buf;
-        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r' || *p == '\v' || *p == '\f') p++;
-        char *end;
+        char *buf = numstr_norm(v.as.s, 0);
+        if (!buf) g_error(it, FMT_CALL_ERR, fn, "invalid literal for int()");
         errno = 0;
-        long long r = strtoll(p, &end, 10);
+        long long r = strtoll(buf, NULL, 10);
         int range = errno == ERANGE;     /* strtoll 은 끝값으로 붙인다 — free 전에 읽어 둔다 */
-        while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r' || *end == '\v' || *end == '\f') end++;
-        if (end == p || *end) { free(buf); g_error(it, FMT_CALL_ERR, fn, "invalid literal for int()"); }
         free(buf);
         if (range) g_error(it, FMT_CALL_ERR, fn, ERR_INT_OVERFLOW);
         return (int64_t)r;
@@ -72,13 +207,9 @@ static int64_t to_int64(Interp *it, Value v, const char *fn) {
 static double to_float(Interp *it, Value v, const char *fn) {
     if (is_num(v)) return num_d(v);
     if (v.tag == VT_STR) {
-        Str *s = v.as.s;
-        char *buf = malloc(s->len + 1);
-        memcpy(buf, s->data, s->len); buf[s->len] = 0;
-        char *end;
-        double r = strtod(buf, &end);
-        while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r') end++;
-        if (end == buf || *end) { free(buf); g_error(it, FMT_CALL_ERR, fn, "could not convert string to float"); }
+        char *buf = numstr_norm(v.as.s, 1);
+        if (!buf) g_error(it, FMT_CALL_ERR, fn, "could not convert string to float");
+        double r = strtod(buf, NULL);
         free(buf);
         return r;
     }
@@ -100,22 +231,85 @@ static Dict *need_dict(Interp *it, Value v, const char *fn) {
     return v.as.d;
 }
 
-static bool is_ws_cp(uint32_t cp) {
-    return cp == ' ' || cp == '\t' || cp == '\n' || cp == '\r' || cp == '\v' || cp == '\f'
-        || cp == 0xA0 || cp == 0x2028 || cp == 0x2029 || cp == 0x3000 || cp == 0x85;
+/* 차례로 훑을 수 있는 값을 목록으로 본다. 참조 구현은 내장 함수 안에서 `for x in 값` 으로 돌아서
+ * 문자열(글자 하나씩)과 사전(키들)도 받는다 — 목록만 받던 C 는 빈도("banana") 에서 오류였다. */
+static List *need_seq(Interp *it, Value v, const char *fn) {
+    if (v.tag == VT_LIST) return v.as.l;
+    if (v.tag == VT_STR) {
+        Str *s = v.as.s;
+        List *l = list_new((long)str_cplen(s));
+        for (uint32_t i = 0; i < s->len; ) {
+            uint32_t w = cp_width(s, i);
+            list_push(l, v_str(str_new(s->data + i, w)));
+            i += w;
+        }
+        return l;
+    }
+    if (v.tag == VT_DICT) {
+        List *l = list_new(v.as.d->n);
+        for (long i = 0; i < v.as.d->n; i++) list_push(l, v.as.d->items[i].key);
+        return l;
+    }
+    g_error(it, FMT_CALL_ERR, fn, "expected list");
 }
 
-static bool is_alpha_cp(uint32_t cp) {
-    if (cp < 0x80) return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z');
-    if (cp == 0x3000) return 0;
-    if (cp >= 0x2000 && cp <= 0x206F) return 0;
-    if (cp >= 0x3001 && cp <= 0x303F) return 0;
-    if (cp >= 0xFF00 && cp <= 0xFF65) return 0;
-    /* digits (ascii handled above; other unicode digits: reject common ones) */
-    if (cp >= 0x0660 && cp <= 0x0669) return 0;
-    if (cp >= 0xFF10 && cp <= 0xFF19) return 0;
-    return 1;
+/* `if not 값:` 으로 빈 것을 먼저 거르는 함수용 — 없음·0·거짓도 빈 목록으로 본다(참조 구현과 같게) */
+static List *need_seq_f(Interp *it, Value v, const char *fn) {
+    if (v.tag != VT_LIST && v.tag != VT_STR && v.tag != VT_DICT && v.tag != VT_FUNC && !v_truthy(v)) return list_new(0);
+    return need_seq(it, v, fn);
 }
+
+static double need_num(Interp *it, Value v, const char *fn) {
+    if (!is_num(v)) g_error(it, FMT_CALL_ERR, fn, "not a number");
+    return num_d(v);
+}
+
+static int64_t int_of_v(Value v) { return v.tag == VT_INT ? v.as.i : (int64_t)(v.as.b != 0); }
+
+/* 만들 원소 수가 상한을 넘으면 메모리를 잡아 보기 전에 끝낸다(범위(10**12) 는 기계를 멈추게 했다) */
+static void check_count(Interp *it, uint64_t cnt) {
+    if (cnt > SEQ_MAX_LEN) G_ERR0(it, ERR_TOO_LONG);
+}
+
+static List *list_copy(List *l) {
+    List *c = list_new(l->n);
+    for (long i = 0; i < l->n; i++) list_push(c, l->items[i]);
+    return c;
+}
+
+/* 파이썬의 `v in c` — 문자열은 부분 문자열(찾는 값도 문자열이어야 한다), 목록은 같은 원소, 사전은 키 */
+static int value_in(Interp *it, Value c, Value v, const char *fn) {
+    if (c.tag == VT_STR) {
+        if (v.tag != VT_STR) g_error(it, FMT_CALL_ERR, fn, "'in <string>' requires string as left operand");
+        Str *sub = v.as.s;
+        if (!sub->len) return 1;
+        for (uint32_t i = 0; i + sub->len <= c.as.s->len; i++)
+            if (!memcmp(c.as.s->data + i, sub->data, sub->len)) return 1;
+        return 0;
+    }
+    if (c.tag == VT_LIST) {
+        for (long i = 0; i < c.as.l->n; i++) if (v_eq(c.as.l->items[i], v)) return 1;
+        return 0;
+    }
+    if (c.tag == VT_DICT) { Value out; return dict_get(c.as.d, v, &out); }
+    g_error(it, FMT_CALL_ERR, fn, "argument not iterable");
+}
+
+/* 왼쪽부터 차례로 더한다(참조 구현의 _차례합): 정수끼리는 정수로, 실수를 만나면 그때부터 실수로.
+ * 예전엔 정수와 실수를 따로 모아 끝에 합쳐서 합([1e16, 1, -1e16]) 의 끝자리가 달랐다. */
+typedef struct { int isfloat; int64_t i; double f; } Acc;
+
+static void acc_add(Interp *it, Acc *a, Value v, const char *fn) {
+    if (!is_num(v)) g_error(it, FMT_CALL_ERR, fn, "unsupported operand");
+    if (v.tag == VT_FLOAT) {
+        if (!a->isfloat) { a->isfloat = 1; a->f = (double)a->i; }
+        a->f += v.as.f;
+    } else if (a->isfloat) a->f += (double)int_of_v(v);
+    else if (__builtin_add_overflow(a->i, int_of_v(v), &a->i)) g_error(it, FMT_CALL_ERR, fn, ERR_INT_OVERFLOW);
+}
+
+/* 합 / 개수 — 정수 합이면 정수 나눗셈(참값에서 한 번만 반올림) */
+static double acc_mean(Acc *a, long n) { return a->isfloat ? a->f / (double)n : int_div(a->i, (int64_t)n); }
 
 static Str *str_strip(Str *s, int left, int right) {
     uint32_t a = 0, b = s->len;
@@ -139,29 +333,31 @@ static Str *str_strip(Str *s, int left, int right) {
     return str_new(s->data + a, b - a);
 }
 
-/* stable merge sort of Value array by v_cmp; may throw */
-static void msort(Interp *it, Value *a, Value *tmp, long lo, long hi, const char *fn) {
+/* stable merge sort of Value array by v_cmp; may throw.
+ * 내림차순도 같은 값끼리는 원래 차례를 지킨다 — 오름차순으로 정렬한 뒤 뒤집으면 차례가 거꾸로 됐다. */
+static void msort(Interp *it, Value *a, Value *tmp, long lo, long hi, int desc, const char *fn) {
     if (hi - lo <= 1) return;
     long mid = (lo + hi) / 2;
-    msort(it, a, tmp, lo, mid, fn);
-    msort(it, a, tmp, mid, hi, fn);
+    msort(it, a, tmp, lo, mid, desc, fn);
+    msort(it, a, tmp, mid, hi, desc, fn);
     long i = lo, j = mid, k = lo;
     while (i < mid && j < hi) {
         bool err;
         int c = v_cmp(a[i], a[j], &err);
         if (err) g_error(it, FMT_CALL_ERR, fn, "unorderable types");
-        tmp[k++] = c <= 0 ? a[i++] : a[j++];
+        tmp[k++] = (desc ? c >= 0 : c <= 0) ? a[i++] : a[j++];
     }
     while (i < mid) tmp[k++] = a[i++];
     while (j < hi) tmp[k++] = a[j++];
     for (i = lo; i < hi; i++) a[i] = tmp[i];
 }
 
-static void sort_list(Interp *it, List *l, const char *fn) {
+static void sort_list(Interp *it, List *l, int desc, const char *fn) {
     if (l->n < 2) return;
-    Value *tmp = malloc(sizeof(Value) * l->n);
-    msort(it, l->items, tmp, 0, l->n, fn);
-    free(tmp);
+    List *tmp = list_new(l->n);                 /* GC 가 치우는 임시 공간 — 비교 오류로 빠져나가도 새지 않는다 */
+    for (long i = 0; i < l->n; i++) list_push(tmp, v_nil());
+    msort(it, l->items, tmp->items, 0, l->n, desc, fn);
+    gc_keep_alive(tmp);
 }
 
 /* ---------------------------------------------------------------- core builtins */
@@ -192,7 +388,7 @@ static Value b_number(Interp *it, Value *args, int n) {
         return v_int(to_int64(it, v, fn));
     }
     if (v.tag == VT_FLOAT) return v_int(f2i(it, v.as.f, fn));
-    if (v.tag == VT_BOOL) return v_int(v.as.b);
+    if (v.tag == VT_BOOL) return v_int(v.as.b != 0);
     if (v.tag == VT_INT) return v;
     g_error(it, FMT_CALL_ERR, fn, "not a number");
 }
@@ -204,61 +400,62 @@ static Value b_append(Interp *it, Value *args, int n) {
 }
 
 static Value b_sum(Interp *it, Value *args, int n) {
-    List *l = need_list(it, need_arg(it, args, n, 0, BUILTIN_NAMES[B_HAB]), BUILTIN_NAMES[B_HAB]);
-    int64_t isum = 0; double fsum = 0; int anyfloat = 0;
-    for (long i = 0; i < l->n; i++) {
-        Value v = l->items[i];
-        if (!is_num(v)) g_error(it, FMT_CALL_ERR, BUILTIN_NAMES[B_HAB], "unsupported operand");
-        if (v.tag == VT_FLOAT) anyfloat = 1;
-        if (anyfloat) fsum += num_d(v);
-        else if (__builtin_add_overflow(isum, v.tag == VT_INT ? v.as.i : (int64_t)v.as.b, &isum))
-            g_error(it, FMT_CALL_ERR, BUILTIN_NAMES[B_HAB], ERR_INT_OVERFLOW);
-    }
-    if (anyfloat) return v_float(fsum + (double)isum);
-    return v_int(isum);
+    const char *fn = BUILTIN_NAMES[B_HAB];
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
+    Acc a = {0, 0, 0};
+    for (long i = 0; i < l->n; i++) acc_add(it, &a, l->items[i], fn);
+    return a.isfloat ? v_float(a.f) : v_int(a.i);
 }
 
 static Value b_mean(Interp *it, Value *args, int n) {
-    List *l = need_list(it, need_arg(it, args, n, 0, BUILTIN_NAMES[B_PYEONGGYUN]), BUILTIN_NAMES[B_PYEONGGYUN]);
+    const char *fn = BUILTIN_NAMES[B_PYEONGGYUN];
+    List *l = need_seq_f(it, need_arg(it, args, n, 0, fn), fn);
     if (!l->n) G_ERR0(it, ERR_AVG_EMPTY);
-    double s = 0;
-    for (long i = 0; i < l->n; i++) {
-        if (!is_num(l->items[i])) g_error(it, FMT_CALL_ERR, BUILTIN_NAMES[B_PYEONGGYUN], "not a number");
-        s += num_d(l->items[i]);
-    }
-    return v_float(s / (double)l->n);
+    Acc a = {0, 0, 0};
+    for (long i = 0; i < l->n; i++) acc_add(it, &a, l->items[i], fn);
+    return v_float(acc_mean(&a, l->n));
 }
 
 static Value b_median(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_JUNGANGGABS];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
-    if (!l->n) G_ERR0(it, ERR_MEDIAN_EMPTY);
-    List *c = list_new(l->n);
-    for (long i = 0; i < l->n; i++) list_push(c, l->items[i]);
-    sort_list(it, c, fn);
+    List *c = list_copy(need_seq(it, need_arg(it, args, n, 0, fn), fn));
+    sort_list(it, c, 0, fn);
+    if (!c->n) G_ERR0(it, ERR_MEDIAN_EMPTY);
     long m = c->n / 2;
     if (c->n % 2) return c->items[m];
     Value a = c->items[m - 1], b = c->items[m];
-    if (a.tag == VT_INT && b.tag == VT_INT) return v_float(((double)a.as.i + (double)b.as.i) / 2.0);
+    /* 가운데 둘의 평균은 수여야 한다 — 예전엔 문자열·목록의 주소 비트를 실수로 읽어 쓰레기값을 냈다 */
+    if (!is_num(a) || !is_num(b)) g_error(it, FMT_CALL_ERR, fn, "not a number");
+    if (a.tag != VT_FLOAT && b.tag != VT_FLOAT)         /* 정수 합은 넘치지 않게 128비트로 */
+        return v_float((double)((__int128)int_of_v(a) + (__int128)int_of_v(b)) / 2.0);
     return v_float((num_d(a) + num_d(b)) / 2.0);
 }
 
+/* pow 를 꼭 libm 으로 부른다. 그냥 pow(d, 2.0) 이라 쓰면 컴파일러가 d * d 로 바꾸는데, libm 의 pow 는
+ * 끝자리가 그것과 다를 수 있다 — 참조 구현(파이썬의 **)은 libm 을 부르므로 같은 길로 간다. */
+static double (*volatile libm_pow)(double, double) = pow;
+
 static Value b_stdev(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_PYOJUNPYEONCHA];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq_f(it, need_arg(it, args, n, 0, fn), fn);
     if (!l->n) return v_int(0);
-    double m = 0;
-    for (long i = 0; i < l->n; i++) m += num_d(l->items[i]);
-    m /= (double)l->n;
+    Acc a = {0, 0, 0};
+    for (long i = 0; i < l->n; i++) acc_add(it, &a, l->items[i], fn);
+    double m = acc_mean(&a, l->n);
     double var = 0;
-    for (long i = 0; i < l->n; i++) { double d = num_d(l->items[i]) - m; var += d * d; }
+    for (long i = 0; i < l->n; i++) {
+        double d = num_d(l->items[i]) - m;
+        double sq = libm_pow(d, 2.0);           /* 참조 구현의 ** 2 와 같은 libm 길 */
+        if (isinf(sq) && isfinite(d)) g_error(it, FMT_CALL_ERR, fn, "result too large");
+        var += sq;
+    }
     var /= (double)l->n;
     return v_float(sqrt(var));
 }
 
 static Value b_mode(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_CHOEBINGABS];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq_f(it, need_arg(it, args, n, 0, fn), fn);
     if (!l->n) G_ERR0(it, ERR_MODE_EMPTY);
     Dict *counts = dict_new();
     for (long i = 0; i < l->n; i++) {
@@ -273,42 +470,65 @@ static Value b_mode(Interp *it, Value *args, int n) {
     return best;
 }
 
+/* 참조 구현의 (a - b) 와 그 나눗셈을 값 그대로: 정수끼리 빼면 정수(64비트 둘의 차는 65비트라
+ * 128비트에 담는다), 정수끼리 나누면 참값에 가장 가까운 실수. 전부 double 로 바꿔 셈하면
+ * 2^53 위에서 끝자리가 달라진다. */
+typedef struct { int isfloat; __int128 i; double f; } Wide;
+
+static Wide wide_sub(Value a, Value b) {
+    Wide w = {0, 0, 0};
+    if (a.tag != VT_FLOAT && b.tag != VT_FLOAT) w.i = (__int128)int_of_v(a) - (__int128)int_of_v(b);
+    else { w.isfloat = 1; w.f = num_d(a) - num_d(b); }
+    return w;
+}
+
+static double wide_d(Wide w) { return w.isfloat ? w.f : (double)w.i; }
+
+static double wide_div(Wide a, Wide b) {        /* b 는 0 이 아니다 */
+    if (!a.isfloat && !b.isfloat) return int_div128(a.i, b.i);
+    return wide_d(a) / wide_d(b);
+}
+
 static Value b_normalize(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_JEONGGYUHWA];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq_f(it, need_arg(it, args, n, 0, fn), fn);
     List *out = list_new(l->n);
     if (!l->n) return v_list(out);
-    double lo = num_d(l->items[0]), hi = lo;
+    /* 최소·최대는 값 비교로 찾는다 — 예전엔 수가 아닌 원소도 실수인 척 읽었다(쓰레기값) */
+    Value lo = l->items[0], hi = lo;
     for (long i = 1; i < l->n; i++) {
-        double d = num_d(l->items[i]);
-        if (d < lo) lo = d;
-        if (d > hi) hi = d;
+        bool err;
+        int c = v_cmp(l->items[i], lo, &err);
+        if (err) g_error(it, FMT_CALL_ERR, fn, "unorderable types");
+        if (c < 0) lo = l->items[i];
+        c = v_cmp(l->items[i], hi, &err);
+        if (err) g_error(it, FMT_CALL_ERR, fn, "unorderable types");
+        if (c > 0) hi = l->items[i];
     }
-    if (hi == lo) { for (long i = 0; i < l->n; i++) list_push(out, v_int(0)); return v_list(out); }
-    for (long i = 0; i < l->n; i++) list_push(out, v_float((num_d(l->items[i]) - lo) / (hi - lo)));
+    if (v_eq(hi, lo)) { for (long i = 0; i < l->n; i++) list_push(out, v_int(0)); return v_list(out); }
+    need_num(it, lo, fn); need_num(it, hi, fn);
+    Wide range = wide_sub(hi, lo);
+    if (wide_d(range) == 0) g_error(it, FMT_CALL_ERR, fn, "float division by zero");
+    for (long i = 0; i < l->n; i++) {
+        need_num(it, l->items[i], fn);
+        list_push(out, v_float(wide_div(wide_sub(l->items[i], lo), range)));
+    }
     return v_list(out);
 }
 
 static Value b_sort(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_JEONGRYEOL];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
-    List *c = list_new(l->n);
-    for (long i = 0; i < l->n; i++) list_push(c, l->items[i]);
-    sort_list(it, c, fn);
-    if (n > 1 && v_truthy(args[1])) {
-        for (long i = 0, j = c->n - 1; i < j; i++, j--) { Value t = c->items[i]; c->items[i] = c->items[j]; c->items[j] = t; }
-    }
+    List *c = list_copy(need_seq(it, need_arg(it, args, n, 0, fn), fn));
+    sort_list(it, c, n > 1 && v_truthy(args[1]), fn);
     return v_list(c);
 }
 
 static Value b_topn(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_SANGWI];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    Value src = need_arg(it, args, n, 0, fn);
     int64_t cnt = n > 1 ? to_int64(it, args[1], fn) : 1;
-    List *c = list_new(l->n);
-    for (long i = 0; i < l->n; i++) list_push(c, l->items[i]);
-    sort_list(it, c, fn);
-    for (long i = 0, j = c->n - 1; i < j; i++, j--) { Value t = c->items[i]; c->items[i] = c->items[j]; c->items[j] = t; }
+    List *c = list_copy(need_seq(it, src, fn));
+    sort_list(it, c, 1, fn);
     List *out = list_new(cnt);
     for (long i = 0; i < cnt && i < c->n; i++) list_push(out, c->items[i]);
     return v_list(out);
@@ -316,7 +536,7 @@ static Value b_topn(Interp *it, Value *args, int n) {
 
 static Value b_maxmin(Interp *it, Value *args, int n, int ismax) {
     const char *fn = ismax ? BUILTIN_NAMES[B_CHOEDAE] : BUILTIN_NAMES[B_CHOESO];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     if (!l->n) g_error(it, FMT_CALL_ERR, fn, "empty list");
     Value best = l->items[0];
     for (long i = 1; i < l->n; i++) {
@@ -325,6 +545,7 @@ static Value b_maxmin(Interp *it, Value *args, int n, int ismax) {
         if (err) g_error(it, FMT_CALL_ERR, fn, "unorderable types");
         if (ismax ? c > 0 : c < 0) best = l->items[i];
     }
+    gc_keep_alive(l);
     return best;
 }
 
@@ -336,12 +557,14 @@ static Value b_range(Interp *it, Value *args, int n) {
     else if (n >= 3) { a = to_int64(it, args[0], fn); b = to_int64(it, args[1], fn); step = to_int64(it, args[2], fn); }
     else g_error(it, FMT_CALL_ERR, fn, "missing argument");
     if (step == 0) g_error(it, FMT_CALL_ERR, fn, "step cannot be zero");
-    List *out = list_new(8);
-    /* 다음 값이 64비트를 넘으면 끝을 지난 것 — 감기면 끝없이 돌았다(범위(최대-7, 최대, 5)) */
-    for (int64_t i = a; step > 0 ? i < b : i > b; ) {
-        list_push(out, v_int(i));
-        if (__builtin_add_overflow(i, step, &i)) break;
-    }
+    /* 개수를 먼저 센다(부호 없는 셈이라 64비트 끝에서도 넘치지 않는다) — 너무 많으면 잡아 보기 전에 끝낸다 */
+    uint64_t cnt = 0;
+    if (step > 0 && a < b) cnt = ((uint64_t)b - (uint64_t)a - 1) / (uint64_t)step + 1;
+    else if (step < 0 && a > b) cnt = ((uint64_t)a - (uint64_t)b - 1) / (0 - (uint64_t)step) + 1;
+    check_count(it, cnt);
+    List *out = list_new((long)cnt);
+    uint64_t v = (uint64_t)a;
+    for (uint64_t k = 0; k < cnt; k++) { list_push(out, v_int((int64_t)v)); v += (uint64_t)step; }
     return v_list(out);
 }
 
@@ -349,13 +572,19 @@ static Value b_linspace(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_GANGYEOG];
     Value a = need_arg(it, args, n, 0, fn), b = need_arg(it, args, n, 1, fn);
     int64_t cnt = n > 2 ? to_int64(it, args[2], fn) : 0;
-    List *out = list_new(cnt > 0 ? cnt : 0);
     if (cnt <= 1) {
-        if (cnt == 1) list_push(out, a);
-        return v_list(out);
+        List *one = list_new(1);
+        if (cnt == 1) list_push(one, a);
+        return v_list(one);
     }
-    double step = (num_d(b) - num_d(a)) / (double)(cnt - 1);
-    for (int64_t i = 0; i < cnt; i++) list_push(out, v_float(num_d(a) + step * (double)i));
+    check_count(it, (uint64_t)cnt);
+    /* 양끝은 수여야 한다 — 예전엔 문자열·목록의 주소 비트를 실수로 읽었다 */
+    double da = need_num(it, a, fn);
+    need_num(it, b, fn);
+    Wide parts = {0, cnt - 1, 0};
+    double step = wide_div(wide_sub(b, a), parts);
+    List *out = list_new(cnt);
+    for (int64_t i = 0; i < cnt; i++) list_push(out, v_float(da + step * (double)i));
     return v_list(out);
 }
 
@@ -364,7 +593,7 @@ static Value b_split(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_NANUGI];
     Str *s = need_str(it, need_arg(it, args, n, 0, fn), fn);
     List *out = list_new(8);
-    if (n > 1) {
+    if (n > 1 && args[1].tag != VT_NIL) {       /* 구분자 없음 은 안 준 것과 같다(공백으로 나눈다) */
         Str *sep = need_str(it, args[1], fn);
         if (!sep->len) g_error(it, FMT_CALL_ERR, fn, "empty separator");
         uint32_t start = 0;
@@ -398,12 +627,16 @@ static Value b_splitlines(Interp *it, Value *args, int n) {
     List *out = list_new(8);
     uint32_t start = 0, i = 0;
     while (i < s->len) {
-        char c = s->data[i];
-        if (c == '\n' || c == '\r' || c == '\v' || c == '\f' ||
-            (unsigned char)c == 0x1C || (unsigned char)c == 0x1D || (unsigned char)c == 0x1E) {
+        unsigned char c = (unsigned char)s->data[i];
+        uint32_t w = 0;                         /* 줄 끝 글자의 바이트 수(0 = 줄 끝 아님) */
+        if (c == '\n' || c == '\r' || c == '\v' || c == '\f' || c == 0x1C || c == 0x1D || c == 0x1E) w = 1;
+        else if (c == 0xC2 && (unsigned char)s->data[i + 1] == 0x85) w = 2;                  /* U+0085 */
+        else if (c == 0xE2 && (unsigned char)s->data[i + 1] == 0x80
+                 && ((unsigned char)s->data[i + 2] == 0xA8 || (unsigned char)s->data[i + 2] == 0xA9)) w = 3;   /* U+2028 · U+2029 */
+        if (w) {
             list_push(out, v_str(str_new(s->data + start, i - start)));
             if (c == '\r' && i + 1 < s->len && s->data[i + 1] == '\n') i++;
-            i++; start = i;
+            i += w; start = i;
         } else i++;
     }
     if (start < s->len) list_push(out, v_str(str_new(s->data + start, s->len - start)));
@@ -432,13 +665,14 @@ static Value b_find(Interp *it, Value *args, int n) {
 
 static Value b_join(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_HABCHIGI];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
-    Str *sep = n > 1 ? v_stringify(args[1]) : str_from("");
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
+    Str *sep = n > 1 ? need_str(it, args[1], fn) : str_from("");   /* 구분자는 문자열만(예전엔 아무 값이나 글로 바꿨다) */
     GB b; gb_init(&b);
     for (long i = 0; i < l->n; i++) {
         if (i) gb_str(&b, sep);
         gb_str(&b, v_stringify(l->items[i]));
     }
+    gc_keep_alive(l);
     return v_str(gb_done(&b));
 }
 
@@ -461,7 +695,7 @@ static Value b_reverse(Interp *it, Value *args, int n) {
         r->data[r->len] = 0;
         return v_str(r);
     }
-    List *l = need_list(it, v, fn);
+    List *l = need_seq(it, v, fn);
     List *out = list_new(l->n);
     for (long i = l->n - 1; i >= 0; i--) list_push(out, l->items[i]);
     return v_list(out);
@@ -470,13 +704,26 @@ static Value b_reverse(Interp *it, Value *args, int n) {
 static Value b_case(Interp *it, Value *args, int n, int upper) {
     const char *fn = upper ? BUILTIN_NAMES[B_DAEMUNJA] : BUILTIN_NAMES[B_SOMUNJA];
     Str *s = need_str(it, need_arg(it, args, n, 0, fn), fn);
-    Str *r = str_new(s->data, s->len);
-    for (uint32_t i = 0; i < r->len; i++) {
-        char c = r->data[i];
-        if (upper && c >= 'a' && c <= 'z') r->data[i] = c - 32;
-        if (!upper && c >= 'A' && c <= 'Z') r->data[i] = c + 32;
+    GB b; gb_init(&b);
+    uint32_t prev = 0;
+    for (uint32_t i = 0; i < s->len; ) {
+        uint32_t adv, cp = utf8_dec(s->data + i, &adv);
+        if (i + adv > s->len) adv = s->len - i;
+        const char *multi = cp < 0x80 ? NULL
+            : upper ? uni_multi(UNI_UPPER_MULTI, UNI_COUNT(UNI_UPPER_MULTI), cp)
+                    : uni_multi(UNI_LOWER_MULTI, UNI_COUNT(UNI_LOWER_MULTI), cp);
+        uint32_t m = upper ? cp_upper(cp) : cp_lower(cp);
+        if (!upper && cp == 0x3A3 && cp_cased(prev)) {  /* Σ 는 낱말 끝에서 ς 가 된다(ΑΣ → ας) */
+            uint32_t nadv, next = i + adv < s->len ? utf8_dec(s->data + i + adv, &nadv) : 0;
+            if (!cp_cased(next)) m = 0x3C2;
+        }
+        if (multi) gb_cz(&b, multi);                    /* ß → SS, İ → i̇ */
+        else if (m == cp) gb_put(&b, s->data + i, adv); /* 안 바뀌는 글자는 바이트 그대로(깨진 UTF-8 도 보존) */
+        else gb_cp(&b, m);
+        prev = cp;
+        i += adv;
     }
-    return v_str(r);
+    return v_str(gb_done(&b));
 }
 
 static Value b_strip(Interp *it, Value *args, int n, int mode) {
@@ -499,8 +746,26 @@ static Value b_replace(Interp *it, Value *args, int n) {
     Str *s = need_str(it, need_arg(it, args, n, 0, fn), fn);
     Str *old = need_str(it, need_arg(it, args, n, 1, fn), fn);
     Str *nw = need_str(it, need_arg(it, args, n, 2, fn), fn);
-    if (!old->len) return v_str(s);
-    GB b; gb_init(&b);
+    GB b;
+    if (!old->len) {
+        /* 빈 문자열을 바꾸면 글자 사이마다(양끝 포함) 새 글이 들어간다 — 예전엔 그대로 돌려줬다 */
+        if (((uint64_t)str_cplen(s) + 1) * nw->len + s->len > SEQ_MAX_LEN) G_ERR0(it, ERR_TOO_LONG);
+        gb_init(&b);
+        gb_str(&b, nw);
+        for (uint32_t i = 0; i < s->len; ) {
+            uint32_t w = cp_width(s, i);
+            gb_put(&b, s->data + i, w);
+            gb_str(&b, nw);
+            i += w;
+        }
+        return v_str(gb_done(&b));
+    }
+    uint64_t hits = 0;                          /* 결과 길이를 먼저 센다 — 잡아 보다 메모리가 바닥나지 않게 */
+    for (uint32_t i = 0; i + old->len <= s->len;) {
+        if (!memcmp(s->data + i, old->data, old->len)) { hits++; i += old->len; } else i++;
+    }
+    if (nw->len > old->len && s->len + hits * (uint64_t)(nw->len - old->len) > SEQ_MAX_LEN) G_ERR0(it, ERR_TOO_LONG);
+    gb_init(&b);
     uint32_t start = 0;
     for (uint32_t i = 0; i + old->len <= s->len;) {
         if (!memcmp(s->data + i, old->data, old->len)) {
@@ -517,23 +782,7 @@ static Value b_contains(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_POHAM];
     Value c = need_arg(it, args, n, 0, fn);
     Value v = need_arg(it, args, n, 1, fn);
-    if (c.tag == VT_STR) {
-        Str *sub = v_stringify(v);
-        if (!sub->len) return v_bool(1);
-        for (uint32_t i = 0; i + sub->len <= c.as.s->len; i++)
-            if (!memcmp(c.as.s->data + i, sub->data, sub->len)) return v_bool(1);
-        return v_bool(0);
-    }
-    if (c.tag == VT_LIST) {
-        for (long i = 0; i < c.as.l->n; i++)
-            if (v_eq(c.as.l->items[i], v)) return v_bool(1);
-        return v_bool(0);
-    }
-    if (c.tag == VT_DICT) {
-        Value out;
-        return v_bool(dict_get(c.as.d, v, &out));
-    }
-    g_error(it, FMT_CALL_ERR, fn, "argument not iterable");
+    return v_bool(value_in(it, c, v, fn));
 }
 
 static Value b_startswith(Interp *it, Value *args, int n) {
@@ -555,15 +804,9 @@ static Value b_isnumber(Interp *it, Value *args, int n) {
     if (v.tag == VT_BOOL) return v_bool(0);
     if (v.tag == VT_INT || v.tag == VT_FLOAT) return v_bool(1);
     if (v.tag != VT_STR) return v_bool(0);
-    Str *st = str_strip(v.as.s, 1, 1);
-    if (!st->len) return v_bool(0);
-    char *buf = malloc(st->len + 1);
-    memcpy(buf, st->data, st->len); buf[st->len] = 0;
-    char *end;
-    strtod(buf, &end);
-    int ok = end != buf && !*end;
-    free(buf);
-    return v_bool(ok);
+    char *norm = numstr_norm(v.as.s, 1);
+    free(norm);
+    return v_bool(norm != NULL);
 }
 
 static Value b_isalpha(Interp *it, Value *args, int n) {
@@ -706,17 +949,58 @@ static Value b_round(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_BANOLRIM];
     Value x = need_arg(it, args, n, 0, fn);
     int64_t digits = n > 1 ? to_int64(it, args[1], fn) : 0;
-    char buf[64];
+    if (digits > 400) digits = 400;             /* 실수는 e±308 안이다 — 그 밖의 자리는 값을 바꾸지 않는다 */
+    else if (digits < -400) digits = -400;
+    char buf[128];
     if (x.tag == VT_INT) snprintf(buf, sizeof buf, "%lld", (long long)x.as.i);
-    else if (x.tag == VT_BOOL) snprintf(buf, sizeof buf, "%d", x.as.b);
     else if (x.tag == VT_FLOAT) {
-        if (isinf(x.as.f) || isnan(x.as.f)) return n > 1 ? x : v_int(f2i(it, x.as.f, fn));
+        /* 무한은 어느 자리로도 반올림할 수 없다(예전엔 그대로 돌려줬다). NaN 은 실수 결과일 때만 NaN */
+        if (isinf(x.as.f) || (isnan(x.as.f) && n < 2)) g_error(it, FMT_CALL_ERR, fn, "cannot round");
+        if (isnan(x.as.f)) return x;
         fmt_float(x.as.f, buf);
+    } else if (x.tag == VT_STR) {
+        /* 숫자 문자열도 받는다 — 참조 구현이 값을 글로 바꿔 십진수로 읽기 때문(반올림("2.5") 는 3) */
+        Str *xs = x.as.s;
+        if (memchr(xs->data, '_', xs->len)) {   /* 십진수 읽기는 밑줄을 자리와 상관없이 버린다("1__0" 은 10) */
+            GB nb; gb_init(&nb);
+            for (uint32_t i = 0; i < xs->len; i++) if (xs->data[i] != '_') gb_ch(&nb, xs->data[i]);
+            xs = gb_done(&nb);
+        }
+        char *norm = numstr_norm(xs, 1);
+        if (!norm) g_error(it, FMT_CALL_ERR, fn, "not a number");
+        int isnan_ = strstr(norm, "nan") != NULL, bad = strstr(norm, "inf") != NULL || (isnan_ && n < 2);
+        char *ep = strchr(norm, 'e');
+        long ex = ep ? strtol(ep + 1, NULL, 10) : 0;   /* 넘치면 끝값 — 아래에서 걸린다 */
+        size_t len = strlen(norm);
+        if (!bad && !isnan_ && (len >= 100 || ex > 100000)) bad = 1;
+        if (!bad && !isnan_) {
+            /* 참조 구현은 십진 1000자리 정밀도로 반올림한다 — 결과가 그보다 길면 오류다(반올림("1e2000", 2)) */
+            long before = 0, lead = -1, seen = 0;
+            for (const char *q = norm; *q && *q != 'e'; q++) {
+                if (*q == '.') { before = seen; continue; }
+                if (*q < '0' || *q > '9') continue;
+                if (lead < 0 && *q != '0') lead = seen;
+                seen++;
+                if (!strchr(norm, '.')) before = seen;
+            }
+            if (lead >= 0 && before - lead + ex + digits > 1000) bad = 1;
+        }
+        int tiny = !bad && !isnan_ && ex < -100000;
+        if (!bad && !isnan_ && !tiny) memcpy(buf, norm, len + 1);
+        free(norm);
+        if (bad) g_error(it, FMT_CALL_ERR, fn, "cannot round");
+        if (isnan_) return v_float(NAN);
+        if (tiny) return n > 1 ? v_float(0.0) : v_int(0);
     } else g_error(it, FMT_CALL_ERR, fn, "not a number");
     char out[160];
     round_half_up(buf, digits, out, sizeof out);
     if (n > 1) return v_float(strtod(out, NULL));
-    return v_int(strtoll(out, NULL, 10));
+    /* 정수로 돌려줄 때 64비트를 넘으면 오류 — strtoll 은 끝값으로 붙였고(반올림(1e30) 이 9223372036854775807),
+     * 아주 큰 값은 지수 꼴로 와서 앞자리만 읽혔다(반올림(1e300) 이 1) */
+    errno = 0;
+    long long r = strtoll(out, NULL, 10);
+    if (errno == ERANGE || strchr(out, 'e')) g_error(it, FMT_CALL_ERR, fn, ERR_INT_OVERFLOW);
+    return v_int(r);
 }
 
 static Value b_commas(Interp *it, Value *args, int n) {
@@ -725,8 +1009,10 @@ static Value b_commas(Interp *it, Value *args, int n) {
     char buf[64];
     if (v.tag == VT_INT || v.tag == VT_BOOL) {
         snprintf(buf, sizeof buf, "%lld", (long long)(v.tag == VT_INT ? v.as.i : v.as.b));
-    } else if (v.tag == VT_FLOAT) fmt_float(v.as.f, buf);
-    else g_error(it, FMT_CALL_ERR, fn, "not a number");
+    } else if (v.tag == VT_FLOAT) {
+        Str *r = str_float_repr(v.as.f);        /* 1.0 은 "1.0" — 참조 구현의 {:,} 와 같게 */
+        memcpy(buf, r->data, r->len + 1);
+    } else g_error(it, FMT_CALL_ERR, fn, "not a number");
     /* insert commas into integer part */
     char *dot = strpbrk(buf, ".eE");
     int ilen = dot ? (int)(dot - buf) : (int)strlen(buf);
@@ -748,11 +1034,13 @@ static Value b_clamp(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_SAIGABS];
     Value v = need_arg(it, args, n, 0, fn), lo = need_arg(it, args, n, 1, fn), hi = need_arg(it, args, n, 2, fn);
     bool err;
-    if (v_cmp(v, lo, &err) < 0) { if (err) goto bad; return lo; }
-    if (v_cmp(v, hi, &err) > 0) { if (err) goto bad; return hi; }
-    return v;
-bad:
-    g_error(it, FMT_CALL_ERR, fn, "unorderable types");
+    /* 비교할 수 없으면 v_cmp 는 0 을 준다 — 결과보다 err 를 먼저 봐야 한다(예전엔 오류 없이 값을 돌려줬다) */
+    int c = v_cmp(v, lo, &err);
+    if (err) g_error(it, FMT_CALL_ERR, fn, "unorderable types");
+    if (c < 0) return lo;
+    c = v_cmp(v, hi, &err);
+    if (err) g_error(it, FMT_CALL_ERR, fn, "unorderable types");
+    return c > 0 ? hi : v;
 }
 
 /* 절댓값을 부호 없이 센다 — -INT64_MIN 은 부호 있는 오버플로(UB)였다.
@@ -769,7 +1057,9 @@ static Value b_gcd(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_CHOEDAEGONGYAGSU];
     int64_t a = to_int64(it, need_arg(it, args, n, 0, fn), fn);
     int64_t b = to_int64(it, need_arg(it, args, n, 1, fn), fn);
-    return v_int(gcd64(a, b));
+    int64_t g = gcd64(a, b);
+    if (g < 0) g_error(it, FMT_CALL_ERR, fn, ERR_INT_OVERFLOW);    /* 2^63 — 음수로 감겨 나왔다 */
+    return v_int(g);
 }
 
 static Value b_lcm(Interp *it, Value *args, int n) {
@@ -793,7 +1083,7 @@ static Value b_ceilfloor(Interp *it, Value *args, int n, int isceil) {
     if (v.tag == VT_INT) return v;
     if (!is_num(v)) g_error(it, FMT_CALL_ERR, fn, "not a number");
     double d = num_d(v);
-    return v_int((int64_t)(isceil ? ceil(d) : floor(d)));
+    return v_int(f2i(it, isceil ? ceil(d) : floor(d), fn));     /* 범위 밖·무한·NaN 은 오류(변환이 UB 였다) */
 }
 
 static Value b_sqrt(Interp *it, Value *args, int n) {
@@ -809,8 +1099,8 @@ static Value b_pow(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_GEODEUBJEGOB];
     Value a = need_arg(it, args, n, 0, fn), b = need_arg(it, args, n, 1, fn);
     if (!is_num(a) || !is_num(b)) g_error(it, FMT_CALL_ERR, fn, "not a number");
-    if (a.tag == VT_INT && b.tag == VT_INT && b.as.i >= 0) {
-        int64_t base = a.as.i, e = b.as.i, r = 1;
+    if (a.tag != VT_FLOAT && b.tag != VT_FLOAT && int_of_v(b) >= 0) {      /* 참·거짓도 정수다 */
+        int64_t base = int_of_v(a), e = int_of_v(b), r = 1;
         /* 마지막 제곱은 아무도 쓰지 않는데 그 자리에서 넘쳤다 — 거듭제곱(10, 16) 은
          * 답이 int64 에 담기는데도 UB 였다. 필요한 제곱만 하고, 정말 답이 안 담길
          * 때만 오류로 끝낸다(파이썬은 무한 자리 정수라 이 한계가 없다). */
@@ -823,7 +1113,13 @@ static Value b_pow(Interp *it, Value *args, int n) {
         }
         return v_int(r);
     }
-    return v_float(pow(num_d(a), num_d(b)));
+    double da = num_d(a), db = num_d(b);
+    /* pow 는 이 셋을 조용히 inf·nan 으로 돌려준다 — 참조 구현은 오류다 */
+    if (da == 0 && db < 0 && isfinite(db)) g_error(it, FMT_CALL_ERR, fn, "0 cannot be raised to a negative power");
+    if (da < 0 && isfinite(da) && isfinite(db) && db != floor(db)) G_ERR0(it, ERR_POW_DOMAIN);
+    double r = pow(da, db);
+    if (isinf(r) && isfinite(da) && isfinite(db)) g_error(it, FMT_CALL_ERR, fn, "result too large");
+    return v_float(r);
 }
 
 /* ---------------------------------------------------------------- io/system */
@@ -1020,13 +1316,22 @@ static Value b_datetime(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_NALJJASIGAN];
     time_t t;
     if (n > 0 && args[0].tag != VT_NIL) {
-        double d = to_float(it, args[0], fn);
-        t = (time_t)d;
+        Value v = args[0];
+        if (v.tag == VT_INT || v.tag == VT_BOOL) t = (time_t)int_of_v(v);
+        else if (v.tag == VT_FLOAT) {
+            /* 소수는 내림(-1.5 는 -2초). 범위 밖·무한·NaN 은 time_t 로 바꾸는 것부터 정의되지 않은 동작이었다 */
+            double f = floor(v.as.f);
+            if (!(f >= -9223372036854775808.0 && f < 9223372036854775808.0))
+                g_error(it, FMT_CALL_ERR, fn, "timestamp out of range");
+            t = (time_t)f;
+        } else g_error(it, FMT_CALL_ERR, fn, "not a number");      /* 숫자 문자열은 받지 않는다(참조 구현과 같게) */
     } else t = time(NULL);
     struct tm tmv;
-    localtime_r(&t, &tmv);
-    char buf[32];
-    strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", &tmv);
+    /* 연도가 int 에 안 담기는 시각이면 localtime_r 은 NULL 을 주고 tmv 는 채워지지 않는다 —
+     * 예전엔 그 초기화 안 된 스택을 그대로 날짜로 찍었다 */
+    if (!localtime_r(&t, &tmv)) g_error(it, FMT_CALL_ERR, fn, "timestamp out of range");
+    char buf[64];
+    if (!strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", &tmv)) g_error(it, FMT_CALL_ERR, fn, "timestamp out of range");
     return v_str(str_from(buf));
 }
 
@@ -1101,11 +1406,12 @@ static Value b_items(Interp *it, Value *args, int n) {
 
 static Value b_dictfrom(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_SAJEONMANDEULGI];
-    List *ks = need_list(it, need_arg(it, args, n, 0, fn), fn);
-    List *vs = need_list(it, need_arg(it, args, n, 1, fn), fn);
+    List *ks = need_seq(it, need_arg(it, args, n, 0, fn), fn);
+    List *vs = need_seq(it, need_arg(it, args, n, 1, fn), fn);
     Dict *d = dict_new();
     long m = ks->n < vs->n ? ks->n : vs->n;
     for (long i = 0; i < m; i++) dict_set(d, ks->items[i], vs->items[i]);
+    gc_keep_alive(ks); gc_keep_alive(vs);
     return v_dict(d);
 }
 
@@ -1131,8 +1437,19 @@ static Value b_merge(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_BYEONGHAB];
     Dict *out = dict_new();
     for (int i = 0; i < n; i++) {
-        Dict *d = need_dict(it, args[i], fn);
-        for (long j = 0; j < d->n; j++) dict_set(out, d->items[j].key, d->items[j].val);
+        if (args[i].tag == VT_DICT) {
+            Dict *d = args[i].as.d;
+            for (long j = 0; j < d->n; j++) dict_set(out, d->items[j].key, d->items[j].val);
+            continue;
+        }
+        /* 사전이 아니면 [키, 값] 쌍들의 목록(항목들() 이 돌려주는 꼴)도 받는다 */
+        List *pairs = need_seq(it, args[i], fn);
+        for (long j = 0; j < pairs->n; j++) {
+            List *kv = need_seq(it, pairs->items[j], fn);
+            if (kv->n != 2) g_error(it, FMT_CALL_ERR, fn, "expected [key, value] pairs");
+            dict_set(out, kv->items[0], kv->items[1]);
+        }
+        gc_keep_alive(pairs);
     }
     return v_dict(out);
 }
@@ -1140,10 +1457,11 @@ static Value b_merge(Interp *it, Value *args, int n) {
 /* ---------------------------------------------------------------- higher order */
 static Value b_map(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_BYEONHWAN];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     Value f = need_arg(it, args, n, 1, fn);
     List *out = list_new(l->n);
     for (long i = 0; i < l->n; i++) list_push(out, apply_func(it, f, &l->items[i], 1));
+    gc_keep_alive(l);
     return v_list(out);
 }
 
@@ -1151,6 +1469,7 @@ static Value b_generate(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_SAENGSEONG];
     int64_t cnt = to_int64(it, need_arg(it, args, n, 0, fn), fn);
     Value f = need_arg(it, args, n, 1, fn);
+    if (cnt > 0) check_count(it, (uint64_t)cnt);
     List *out = list_new(cnt > 0 ? cnt : 0);
     for (int64_t i = 0; i < cnt; i++) {
         Value iv = v_int(i);
@@ -1161,17 +1480,18 @@ static Value b_generate(Interp *it, Value *args, int n) {
 
 static Value b_filter(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_GEOREUGI];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     Value f = need_arg(it, args, n, 1, fn);
     List *out = list_new(l->n);
     for (long i = 0; i < l->n; i++)
         if (v_truthy(apply_func(it, f, &l->items[i], 1))) list_push(out, l->items[i]);
+    gc_keep_alive(l);
     return v_list(out);
 }
 
 static Value b_partition(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_BUNHAL];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     Value f = need_arg(it, args, n, 1, fn);
     List *yes = list_new(4), *no = list_new(4);
     for (long i = 0; i < l->n; i++) {
@@ -1180,12 +1500,13 @@ static Value b_partition(Interp *it, Value *args, int n) {
     }
     List *out = list_new(2);
     list_push(out, v_list(yes)); list_push(out, v_list(no));
+    gc_keep_alive(l);
     return v_list(out);
 }
 
 static Value b_groupby(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_GEURUBHWA];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     Value f = need_arg(it, args, n, 1, fn);
     Dict *out = dict_new();
     for (long i = 0; i < l->n; i++) {
@@ -1198,18 +1519,20 @@ static Value b_groupby(Interp *it, Value *args, int n) {
             dict_set(out, k, v_list(g));
         }
     }
+    gc_keep_alive(l);
     return v_dict(out);
 }
 
 static Value b_reduce(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_JEOBGI];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     Value acc = need_arg(it, args, n, 1, fn);
     Value f = need_arg(it, args, n, 2, fn);
     for (long i = 0; i < l->n; i++) {
         Value pair[2] = { acc, l->items[i] };
         acc = apply_func(it, f, pair, 2);
     }
+    gc_keep_alive(l);
     return acc;
 }
 
@@ -1235,17 +1558,17 @@ static Value b_format(Interp *it, Value *args, int n) {
 /* keyed sort: decorate (key, idx, val), stable sort by key */
 typedef struct { Value key, val; long idx; } KEnt;
 
-static void ksort(Interp *it, KEnt *a, KEnt *tmp, long lo, long hi, const char *fn) {
+static void ksort(Interp *it, KEnt *a, KEnt *tmp, long lo, long hi, int desc, const char *fn) {
     if (hi - lo <= 1) return;
     long mid = (lo + hi) / 2;
-    ksort(it, a, tmp, lo, mid, fn);
-    ksort(it, a, tmp, mid, hi, fn);
+    ksort(it, a, tmp, lo, mid, desc, fn);
+    ksort(it, a, tmp, mid, hi, desc, fn);
     long i = lo, j = mid, k = lo;
     while (i < mid && j < hi) {
         bool err;
         int c = v_cmp(a[i].key, a[j].key, &err);
         if (err) g_error(it, FMT_CALL_ERR, fn, "unorderable types");
-        tmp[k++] = c <= 0 ? a[i++] : a[j++];
+        tmp[k++] = (desc ? c >= 0 : c <= 0) ? a[i++] : a[j++];
     }
     while (i < mid) tmp[k++] = a[i++];
     while (j < hi) tmp[k++] = a[j++];
@@ -1254,10 +1577,11 @@ static void ksort(Interp *it, KEnt *a, KEnt *tmp, long lo, long hi, const char *
 
 static Value b_sortby(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_JEONGRYEOLGIJUN];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     Value f = need_arg(it, args, n, 1, fn);
-    KEnt *a = malloc(sizeof(KEnt) * (l->n ? l->n : 1));
-    KEnt *tmp = malloc(sizeof(KEnt) * (l->n ? l->n : 1));
+    /* 임시 배열은 GC 가 치우는 덩어리로 잡는다 — 키함수나 비교가 오류로 빠져나가도 새지 않는다 */
+    KEnt *a = gc_alloc(sizeof(KEnt) * (size_t)(l->n ? l->n : 1), GC_STR);
+    KEnt *tmp = gc_alloc(sizeof(KEnt) * (size_t)(l->n ? l->n : 1), GC_STR);
     List *keys = list_new(l->n);         /* keys are only in `a`: keep them alive */
     for (long i = 0; i < l->n; i++) {
         a[i].val = l->items[i];
@@ -1265,22 +1589,23 @@ static Value b_sortby(Interp *it, Value *args, int n) {
         list_push(keys, a[i].key);
         a[i].idx = i;
     }
-    ksort(it, a, tmp, 0, l->n, fn);
+    ksort(it, a, tmp, 0, l->n, n > 2 && v_truthy(args[2]), fn);
     gc_keep_alive(keys);
     List *out = list_new(l->n);
-    if (n > 2 && v_truthy(args[2])) for (long i = l->n - 1; i >= 0; i--) list_push(out, a[i].val);
-    else for (long i = 0; i < l->n; i++) list_push(out, a[i].val);
-    free(a); free(tmp);
+    for (long i = 0; i < l->n; i++) list_push(out, a[i].val);
+    gc_keep_alive(a); gc_keep_alive(tmp);
+    gc_keep_alive(l);
     return v_list(out);
 }
 
 static Value b_topby(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_SANGWIGIJUN];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     int64_t cnt = n > 1 ? to_int64(it, args[1], fn) : 1;
     Value f = need_arg(it, args, n, 2, fn);
-    KEnt *a = malloc(sizeof(KEnt) * (l->n ? l->n : 1));
-    KEnt *tmp = malloc(sizeof(KEnt) * (l->n ? l->n : 1));
+    /* 임시 배열은 GC 가 치우는 덩어리로 잡는다 — 키함수나 비교가 오류로 빠져나가도 새지 않는다 */
+    KEnt *a = gc_alloc(sizeof(KEnt) * (size_t)(l->n ? l->n : 1), GC_STR);
+    KEnt *tmp = gc_alloc(sizeof(KEnt) * (size_t)(l->n ? l->n : 1), GC_STR);
     List *keys = list_new(l->n);         /* keys are only in `a`: keep them alive */
     for (long i = 0; i < l->n; i++) {
         a[i].val = l->items[i];
@@ -1288,19 +1613,20 @@ static Value b_topby(Interp *it, Value *args, int n) {
         list_push(keys, a[i].key);
         a[i].idx = i;
     }
-    ksort(it, a, tmp, 0, l->n, fn);
+    ksort(it, a, tmp, 0, l->n, 1, fn);
     gc_keep_alive(keys);
     List *out = list_new(cnt);
-    for (long i = l->n - 1; i >= 0 && (long)(l->n - 1 - i) < cnt; i--) list_push(out, a[i].val);
-    free(a); free(tmp);
+    for (long i = 0; i < l->n && i < cnt; i++) list_push(out, a[i].val);
+    gc_keep_alive(a); gc_keep_alive(tmp);
+    gc_keep_alive(l);
     return v_list(out);
 }
 
 static Value b_bestby(Interp *it, Value *args, int n, int ismax) {
     const char *fn = ismax ? BUILTIN_NAMES[B_CHOEDAEGIJUN] : BUILTIN_NAMES[B_CHOESOGIJUN];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
-    Value f = need_arg(it, args, n, 1, fn);
+    List *l = need_seq_f(it, need_arg(it, args, n, 0, fn), fn);
     if (!l->n) G_ERR0(it, ismax ? ERR_ARGMAX_EMPTY : ERR_ARGMIN_EMPTY);
+    Value f = need_arg(it, args, n, 1, fn);
     Value best = l->items[0], bestk = apply_func(it, f, &l->items[0], 1);
     for (long i = 1; i < l->n; i++) {
         Value k = apply_func(it, f, &l->items[i], 1);
@@ -1309,33 +1635,37 @@ static Value b_bestby(Interp *it, Value *args, int n, int ismax) {
         if (err) g_error(it, FMT_CALL_ERR, fn, "unorderable types");
         if (ismax ? c > 0 : c < 0) { best = l->items[i]; bestk = k; }
     }
+    gc_keep_alive(l);
     return best;
 }
 
 static Value b_findfn(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_CHAJGI];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     Value f = need_arg(it, args, n, 1, fn);
     for (long i = 0; i < l->n; i++)
         if (v_truthy(apply_func(it, f, &l->items[i], 1))) return l->items[i];
+    gc_keep_alive(l);
     return v_nil();
 }
 
 static Value b_any(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_ISSNA];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     Value f = need_arg(it, args, n, 1, fn);
     for (long i = 0; i < l->n; i++)
         if (v_truthy(apply_func(it, f, &l->items[i], 1))) return v_bool(1);
+    gc_keep_alive(l);
     return v_bool(0);
 }
 
 static Value b_all(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_MODU];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     Value f = need_arg(it, args, n, 1, fn);
     for (long i = 0; i < l->n; i++)
         if (!v_truthy(apply_func(it, f, &l->items[i], 1))) return v_bool(0);
+    gc_keep_alive(l);
     return v_bool(1);
 }
 
@@ -1347,63 +1677,88 @@ static bool list_contains(List *l, Value v) {
 
 static Value b_unique(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_GOYU];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     List *out = list_new(l->n);
     for (long i = 0; i < l->n; i++)
         if (!list_contains(out, l->items[i])) list_push(out, l->items[i]);
+    gc_keep_alive(l);
     return v_list(out);
 }
 
 static Value b_count(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_GAESU];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    Value c = need_arg(it, args, n, 0, fn);
     Value v = need_arg(it, args, n, 1, fn);
-    int64_t c = 0;
-    for (long i = 0; i < l->n; i++) if (v_eq(l->items[i], v)) c++;
-    return v_int(c);
+    if (c.tag == VT_STR) {                      /* 문자열에서는 겹치지 않는 부분 문자열의 수 */
+        Str *s = c.as.s, *sub = need_str(it, v, fn);
+        if (!sub->len) return v_int((int64_t)str_cplen(s) + 1);
+        int64_t hits = 0;
+        for (uint32_t i = 0; i + sub->len <= s->len;) {
+            if (!memcmp(s->data + i, sub->data, sub->len)) { hits++; i += sub->len; } else i++;
+        }
+        return v_int(hits);
+    }
+    List *l = need_list(it, c, fn);
+    int64_t k = 0;
+    for (long i = 0; i < l->n; i++) if (v_eq(l->items[i], v)) k++;
+    return v_int(k);
 }
 
 static Value b_freq(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_BINDO];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     Dict *d = dict_new();
     for (long i = 0; i < l->n; i++) {
         Value c;
         int64_t cur = dict_get(d, l->items[i], &c) ? c.as.i : 0;
         dict_set(d, l->items[i], v_int(cur + 1));
     }
+    gc_keep_alive(l);
     return v_dict(d);
 }
 
 static Value b_chunk(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_MUKKEUM];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    Value src = need_arg(it, args, n, 0, fn);
     int64_t sz = to_int64(it, need_arg(it, args, n, 1, fn), fn);
     if (sz <= 0) G_ERR0(it, ERR_CHUNK_SIZE);
+    if (src.tag == VT_STR) {                    /* 문자열은 글자 수대로 자른 부분 문자열들 */
+        long total = (long)str_cplen(src.as.s);
+        List *out = list_new(total / sz + 1);
+        for (long i = 0; i < total; i += sz) {
+            long e = sz > total - i ? total : i + (long)sz;
+            list_push(out, v_str(str_sub_cp(src.as.s, i, e)));
+        }
+        return v_list(out);
+    }
+    if (src.tag == VT_DICT && !src.as.d->n) return v_list(list_new(0));
+    List *l = need_list(it, src, fn);
     List *out = list_new(l->n / sz + 1);
     for (long i = 0; i < l->n; i += sz) {
         List *part = list_new(sz);
-        for (long j = i; j < i + sz && j < l->n; j++) list_push(part, l->items[j]);
+        for (long j = i; j - i < sz && j < l->n; j++) list_push(part, l->items[j]);
         list_push(out, v_list(part));
+        if (sz > l->n - i) break;               /* i += sz 가 넘치지 않게 */
     }
     return v_list(out);
 }
 
 static Value b_flatten(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_PYEONGTANHWA];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     List *out = list_new(l->n);
     for (long i = 0; i < l->n; i++) {
         if (l->items[i].tag == VT_LIST)
             for (long j = 0; j < l->items[i].as.l->n; j++) list_push(out, l->items[i].as.l->items[j]);
         else list_push(out, l->items[i]);
     }
+    gc_keep_alive(l);
     return v_list(out);
 }
 
 static Value b_cumsum(Interp *it, Value *args, int n, int isprod) {
     const char *fn = isprod ? BUILTIN_NAMES[B_NUJEOGGOB] : BUILTIN_NAMES[B_NUJEOGHAB];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     List *out = list_new(l->n);
     int64_t ia = isprod ? 1 : 0; double fa = ia; int anyfloat = 0;
     for (long i = 0; i < l->n; i++) {
@@ -1421,43 +1776,48 @@ static Value b_cumsum(Interp *it, Value *args, int n, int isprod) {
             list_push(out, v_int(ia));
         }
     }
+    gc_keep_alive(l);
     return v_list(out);
 }
 
 static Value b_rotate(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_HOEJEON];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *l = need_seq(it, need_arg(it, args, n, 0, fn), fn);
     List *out = list_new(l->n);
     if (!l->n) return v_list(out);
     int64_t k = n > 1 ? to_int64(it, args[1], fn) : 0;
     k %= l->n; if (k < 0) k += l->n;
     for (long i = k; i < l->n; i++) list_push(out, l->items[i]);
     for (long i = 0; i < k; i++) list_push(out, l->items[i]);
+    gc_keep_alive(l);
     return v_list(out);
 }
 
 static Value b_transpose(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_JEONCHI];
-    List *rows = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    List *rows = need_seq_f(it, need_arg(it, args, n, 0, fn), fn);
     List *out = list_new(4);
     if (!rows->n) return v_list(out);
+    List *rs = list_new(rows->n);               /* 행마다 차례로 바꾼 것(문자열 행은 글자들) — GC 가 보게 목록에 둔다 */
     long minlen = -1;
     for (long i = 0; i < rows->n; i++) {
-        List *r = need_list(it, rows->items[i], fn);
+        List *r = need_seq(it, rows->items[i], fn);
+        list_push(rs, v_list(r));
         if (minlen < 0 || r->n < minlen) minlen = r->n;
     }
     for (long c = 0; c < minlen; c++) {
-        List *col = list_new(rows->n);
-        for (long r = 0; r < rows->n; r++) list_push(col, rows->items[r].as.l->items[c]);
+        List *col = list_new(rs->n);
+        for (long r = 0; r < rs->n; r++) list_push(col, rs->items[r].as.l->items[c]);
         list_push(out, v_list(col));
     }
+    gc_keep_alive(rs); gc_keep_alive(rows);
     return v_list(out);
 }
 
 static Value b_zip(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_MUKKGI];
-    List *a = need_list(it, need_arg(it, args, n, 0, fn), fn);
-    List *b = need_list(it, need_arg(it, args, n, 1, fn), fn);
+    List *a = need_seq(it, need_arg(it, args, n, 0, fn), fn);
+    List *b = need_seq(it, need_arg(it, args, n, 1, fn), fn);
     long m = a->n < b->n ? a->n : b->n;
     List *out = list_new(m);
     for (long i = 0; i < m; i++) {
@@ -1466,29 +1826,30 @@ static Value b_zip(Interp *it, Value *args, int n) {
         list_push(pair, b->items[i]);
         list_push(out, v_list(pair));
     }
+    gc_keep_alive(a); gc_keep_alive(b);
     return v_list(out);
 }
 
 static Value b_setop(Interp *it, Value *args, int n, int op) {
     static const char *fns[3] = { BUILTIN_NAMES[B_GYOJIBHAB], BUILTIN_NAMES[B_HABJIBHAB], BUILTIN_NAMES[B_CHAJIBHAB] };
     const char *fn = fns[op];
-    List *a = need_list(it, need_arg(it, args, n, 0, fn), fn);
-    List *b = need_list(it, need_arg(it, args, n, 1, fn), fn);
+    List *a = need_seq(it, need_arg(it, args, n, 0, fn), fn);
+    Value bv = need_arg(it, args, n, 1, fn);
     List *out = list_new(4);
-    if (op == 0) {          /* intersection: in a and b, a order, dedup */
-        for (long i = 0; i < a->n; i++)
-            if (list_contains(b, a->items[i]) && !list_contains(out, a->items[i]))
-                list_push(out, a->items[i]);
-    } else if (op == 1) {   /* union */
+    if (op == 1) {          /* union */
+        List *b = need_seq(it, bv, fn);
         for (long i = 0; i < a->n; i++)
             if (!list_contains(out, a->items[i])) list_push(out, a->items[i]);
         for (long i = 0; i < b->n; i++)
             if (!list_contains(out, b->items[i])) list_push(out, b->items[i]);
-    } else {                /* difference */
-        for (long i = 0; i < a->n; i++)
-            if (!list_contains(b, a->items[i]) && !list_contains(out, a->items[i]))
-                list_push(out, a->items[i]);
+        gc_keep_alive(b);
+    } else {                /* 교집합(0) · 차집합(2): 나 는 `x in 나` 로만 본다 — 문자열(부분 문자열)·사전(키)도 된다 */
+        for (long i = 0; i < a->n; i++) {
+            int in = value_in(it, bv, a->items[i], fn);
+            if ((op == 0 ? in : !in) && !list_contains(out, a->items[i])) list_push(out, a->items[i]);
+        }
     }
+    gc_keep_alive(a);
     return v_list(out);
 }
 
@@ -1545,7 +1906,8 @@ static Value b_randint(Interp *it, Value *args, int n) {
 
 static Value b_choice(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_MUJAGWISEONTAEG];
-    List *l = need_list(it, need_arg(it, args, n, 0, fn), fn);
+    Value src = need_arg(it, args, n, 0, fn);
+    List *l = src.tag == VT_STR ? need_seq(it, src, fn) : need_list(it, src, fn);   /* 문자열이면 글자 하나 */
     if (!l->n) g_error(it, FMT_CALL_ERR, fn, "empty list");
     return l->items[(long)rand_below((uint64_t)l->n)];
 }
@@ -1742,26 +2104,44 @@ static void json_bytes(GB *b, const char *data, uint32_t len) {
 
 static void json_str(GB *b, Str *s) { json_bytes(b, s->data, s->len); }
 
-static void json_key(GB *b, Value k) {
-    if (k.tag == VT_STR) { json_str(b, k.as.s); return; }
-    if (k.tag == VT_INT) { char t[24]; snprintf(t, sizeof t, "%lld", (long long)k.as.i); gb_cz(b, "\""); gb_cz(b, t); gb_cz(b, "\""); return; }
-    if (k.tag == VT_FLOAT) { gb_cz(b, "\""); gb_str(b, str_float_repr(k.as.f)); gb_cz(b, "\""); return; }
-    if (k.tag == VT_BOOL) { gb_cz(b, k.as.b ? "\"true\"" : "\"false\""); return; }
-    if (k.tag == VT_NIL) { gb_cz(b, "\"null\""); return; }
-    json_str(b, v_stringify(k));
+static void json_float(GB *b, double f) {
+    if (isnan(f)) gb_cz(b, "NaN");
+    else if (isinf(f)) gb_cz(b, f < 0 ? "-Infinity" : "Infinity");
+    else gb_str(b, str_float_repr(f));
 }
 
-static void json_val(GB *b, Value v, int indent, int level) {
+static void json_key(GB *b, Value k, const char *fn) {
+    if (k.tag == VT_STR) { json_str(b, k.as.s); return; }
+    if (k.tag == VT_INT) { char t[24]; snprintf(t, sizeof t, "%lld", (long long)k.as.i); gb_cz(b, "\""); gb_cz(b, t); gb_cz(b, "\""); return; }
+    if (k.tag == VT_FLOAT) { gb_cz(b, "\""); json_float(b, k.as.f); gb_cz(b, "\""); return; }
+    if (k.tag == VT_BOOL) { gb_cz(b, k.as.b ? "\"true\"" : "\"false\""); return; }
+    if (k.tag == VT_NIL) { gb_cz(b, "\"null\""); return; }
+    free(b->p);
+    g_error(gc_interp(), FMT_CALL_ERR, fn, "keys must be str, int, float, bool or None");
+}
+
+/* indent < 0 이면 한 줄(", " 로 잇는다). 0 이상이면 원소마다 줄을 바꾸고 indent 칸씩 들여 쓴다 —
+ * 0 도 줄은 바꾼다(예전엔 들여쓰기 0·음수를 한 줄로 썼다). */
+static void json_nl(GB *b, int64_t indent, int level, const char *fn) {
+    gb_ch(b, '\n');
+    int64_t k = indent * level;
+    if (k > SEQ_MAX_LEN || (int64_t)b->n + k > SEQ_MAX_LEN) { free(b->p); g_error(gc_interp(), FMT_CALL_ERR, fn, ERR_TOO_LONG); }
+    for (int64_t i = 0; i < k; i++) gb_ch(b, ' ');
+}
+
+#define JSON_MAX_DEPTH 2000        /* 읽기·쓰기 공통 — 큰 스택 스레드(256MB)에 넉넉하다 */
+
+static void json_val(GB *b, Value v, int64_t indent, int level, const char *fn) {
     char tmp[48];
+    if (level > JSON_MAX_DEPTH) {               /* 자기를 담은 목록(추가(가, 가))은 끝없이 내려간다 */
+        free(b->p);
+        g_error(gc_interp(), FMT_CALL_ERR, fn, "circular reference or nesting too deep");
+    }
     switch (v.tag) {
     case VT_NIL: gb_cz(b, "null"); return;
     case VT_BOOL: gb_cz(b, v.as.b ? "true" : "false"); return;
     case VT_INT: snprintf(tmp, sizeof tmp, "%lld", (long long)v.as.i); gb_cz(b, tmp); return;
-    case VT_FLOAT:
-        if (isnan(v.as.f)) { gb_cz(b, "NaN"); return; }
-        if (isinf(v.as.f)) { gb_cz(b, v.as.f < 0 ? "-Infinity" : "Infinity"); return; }
-        gb_str(b, str_float_repr(v.as.f));
-        return;
+    case VT_FLOAT: json_float(b, v.as.f); return;
     case VT_STR: json_str(b, v.as.s); return;
     case VT_LIST: {
         List *l = v.as.l;
@@ -1769,11 +2149,11 @@ static void json_val(GB *b, Value v, int indent, int level) {
         gb_ch(b, '[');
         for (long i = 0; i < l->n; i++) {
             if (i) gb_ch(b, ',');
-            if (indent > 0) { gb_ch(b, '\n'); for (int k = 0; k < indent * (level + 1); k++) gb_ch(b, ' '); }
+            if (indent >= 0) json_nl(b, indent, level + 1, fn);
             else if (i) gb_ch(b, ' ');
-            json_val(b, l->items[i], indent, level + 1);
+            json_val(b, l->items[i], indent, level + 1, fn);
         }
-        if (indent > 0) { gb_ch(b, '\n'); for (int k = 0; k < indent * level; k++) gb_ch(b, ' '); }
+        if (indent >= 0) json_nl(b, indent, level, fn);
         gb_ch(b, ']');
         return;
     }
@@ -1783,30 +2163,37 @@ static void json_val(GB *b, Value v, int indent, int level) {
         gb_ch(b, '{');
         for (long i = 0; i < d->n; i++) {
             if (i) gb_ch(b, ',');
-            if (indent > 0) { gb_ch(b, '\n'); for (int k = 0; k < indent * (level + 1); k++) gb_ch(b, ' '); }
+            if (indent >= 0) json_nl(b, indent, level + 1, fn);
             else if (i) gb_ch(b, ' ');
-            json_key(b, d->items[i].key);
+            json_key(b, d->items[i].key, fn);
             gb_cz(b, ": ");
-            json_val(b, d->items[i].val, indent, level + 1);
+            json_val(b, d->items[i].val, indent, level + 1, fn);
         }
-        if (indent > 0) { gb_ch(b, '\n'); for (int k = 0; k < indent * level; k++) gb_ch(b, ' '); }
+        if (indent >= 0) json_nl(b, indent, level, fn);
         gb_ch(b, '}');
         return;
     }
-    case VT_FUNC: json_str(b, v_stringify(v)); return;
+    case VT_FUNC:                               /* 함수는 JSON 이 못 된다(예전엔 "<함수 …>" 문자열로 썼다) */
+        free(b->p);
+        g_error(gc_interp(), FMT_CALL_ERR, fn, "function is not JSON serializable");
     }
 }
 
 static Value b_json_dumps(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_JEISEUNMUNJAYEOL];
-    int indent = 0;
-    if (n > 1) indent = (int)to_int64(it, args[1], fn);
+    Value v = need_arg(it, args, n, 0, fn);
+    int64_t indent = -1;
+    if (n > 1) {
+        indent = to_int64(it, args[1], fn);
+        if (indent < 0) indent = 0;
+        check_count(it, (uint64_t)indent);
+    }
     GB b; gb_init(&b);
-    json_val(&b, need_arg(it, args, n, 0, fn), indent, 0);
+    json_val(&b, v, indent, 0, fn);
     return v_str(gb_done(&b));
 }
 
-typedef struct { const char *p; Interp *it; } JP;
+typedef struct { const char *p; Interp *it; int depth; } JP;
 
 static void jp_ws(JP *j) {
     while (*j->p == ' ' || *j->p == '\t' || *j->p == '\n' || *j->p == '\r') j->p++;
@@ -1879,6 +2266,7 @@ static Value jp_string(JP *j) {
             default: free(b.p); g_error(j->it, ERR_JSON_PARSE, "bad escape");
             }
         } else {
+            if (c < 0x20) { free(b.p); g_error(j->it, ERR_JSON_PARSE, "control character in string"); }
             gb_ch(&b, (char)c);
             j->p++;
         }
@@ -1891,11 +2279,14 @@ static Value jp_string(JP *j) {
 static Value jp_value(JP *j) {
     jp_ws(j);
     char c = *j->p;
+    if ((c == '{' || c == '[') && j->depth >= JSON_MAX_DEPTH)   /* "[[[[…" 가 C 스택을 다 쓰기 전에 */
+        g_error(j->it, ERR_JSON_PARSE, "nesting too deep");
     if (c == '{') {
         j->p++;
+        j->depth++;
         Dict *d = dict_new();
         jp_ws(j);
-        if (*j->p == '}') { j->p++; return v_dict(d); }
+        if (*j->p == '}') { j->p++; j->depth--; return v_dict(d); }
         for (;;) {
             jp_ws(j);
             if (*j->p != '"') g_error(j->it, ERR_JSON_PARSE, "expected string key");
@@ -1907,20 +2298,21 @@ static Value jp_value(JP *j) {
             dict_set(d, k, v);
             jp_ws(j);
             if (*j->p == ',') { j->p++; continue; }
-            if (*j->p == '}') { j->p++; return v_dict(d); }
+            if (*j->p == '}') { j->p++; j->depth--; return v_dict(d); }
             g_error(j->it, ERR_JSON_PARSE, "expected ',' or '}'");
         }
     }
     if (c == '[') {
         j->p++;
+        j->depth++;
         List *l = list_new(8);
         jp_ws(j);
-        if (*j->p == ']') { j->p++; return v_list(l); }
+        if (*j->p == ']') { j->p++; j->depth--; return v_list(l); }
         for (;;) {
             list_push(l, jp_value(j));
             jp_ws(j);
             if (*j->p == ',') { j->p++; continue; }
-            if (*j->p == ']') { j->p++; return v_list(l); }
+            if (*j->p == ']') { j->p++; j->depth--; return v_list(l); }
             g_error(j->it, ERR_JSON_PARSE, "expected ',' or ']'");
         }
     }
@@ -1928,25 +2320,42 @@ static Value jp_value(JP *j) {
     if (!strncmp(j->p, "true", 4)) { j->p += 4; return v_bool(1); }
     if (!strncmp(j->p, "false", 5)) { j->p += 5; return v_bool(0); }
     if (!strncmp(j->p, "null", 4)) { j->p += 4; return v_nil(); }
+    if (!strncmp(j->p, "NaN", 3)) { j->p += 3; return v_float(NAN); }
+    if (!strncmp(j->p, "Infinity", 8)) { j->p += 8; return v_float(INFINITY); }
+    if (!strncmp(j->p, "-Infinity", 9)) { j->p += 9; return v_float(-INFINITY); }
     if (c == '-' || (c >= '0' && c <= '9')) {
-        const char *start = j->p;
+        /* JSON 수 문법 그대로: -?(0|[1-9]숫자*)(.숫자+)?([eE][+-]?숫자+)? — 맞는 데까지만 읽는다.
+         * 예전엔 "01"·"1." 을 받았고, 64자 넘는 수는 잘라 읽었고, 큰 정수는 끝값으로 붙였다. */
+        const char *start = j->p, *q = j->p;
         int isfloat = 0;
-        if (*j->p == '-') j->p++;
-        while (*j->p >= '0' && *j->p <= '9') j->p++;
-        if (*j->p == '.') { isfloat = 1; j->p++; while (*j->p >= '0' && *j->p <= '9') j->p++; }
-        if (*j->p == 'e' || *j->p == 'E') {
-            isfloat = 1; j->p++;
-            if (*j->p == '+' || *j->p == '-') j->p++;
-            while (*j->p >= '0' && *j->p <= '9') j->p++;
+        if (*q == '-') q++;
+        if (*q == '0') q++;
+        else if (*q >= '1' && *q <= '9') { while (*q >= '0' && *q <= '9') q++; }
+        else g_error(j->it, ERR_JSON_PARSE, "bad number");
+        if (*q == '.' && q[1] >= '0' && q[1] <= '9') {
+            isfloat = 1; q++;
+            while (*q >= '0' && *q <= '9') q++;
         }
-        if (j->p == start || (j->p == start + 1 && *start == '-'))
-            g_error(j->it, ERR_JSON_PARSE, "bad number");
-        char tmp[64];
-        size_t tl = (size_t)(j->p - start);
-        if (tl > 63) tl = 63;
+        if (*q == 'e' || *q == 'E') {
+            const char *x = q + 1;
+            if (*x == '+' || *x == '-') x++;
+            if (*x >= '0' && *x <= '9') {
+                isfloat = 1;
+                while (*x >= '0' && *x <= '9') x++;
+                q = x;
+            }
+        }
+        j->p = q;
+        size_t tl = (size_t)(q - start);
+        char *tmp = xmalloc(tl + 1);
         memcpy(tmp, start, tl); tmp[tl] = 0;
-        if (isfloat) return v_float(strtod(tmp, NULL));
-        return v_int(strtoll(tmp, NULL, 10));
+        if (isfloat) { double f = strtod(tmp, NULL); free(tmp); return v_float(f); }
+        errno = 0;
+        long long r = strtoll(tmp, NULL, 10);
+        int range = errno == ERANGE;
+        free(tmp);
+        if (range) g_error(j->it, FMT_CALL_ERR, BUILTIN_NAMES[B_JEISEUNPASING], ERR_INT_OVERFLOW);
+        return v_int(r);
     }
     g_error(j->it, ERR_JSON_PARSE, "unexpected character");
 }
@@ -1954,7 +2363,7 @@ static Value jp_value(JP *j) {
 static Value b_json_loads(Interp *it, Value *args, int n) {
     const char *fn = BUILTIN_NAMES[B_JEISEUNPASING];
     Str *s = need_str(it, need_arg(it, args, n, 0, fn), fn);
-    JP j = { s->data, it };
+    JP j = { s->data, it, 0 };
     Value v = jp_value(&j);
     jp_ws(&j);
     if (*j.p) g_error(it, ERR_JSON_PARSE, "trailing data");
@@ -3820,7 +4229,7 @@ static Value store_record(Interp *it, DbTable *t, long r) {
     Cell *c = &t->rows[r].cells[1];
     Value rec = v_nil();
     if (c->kind == CELL_TEXT) {
-        JP j = { c->s, it };
+        JP j = { c->s, it, 0 };
         rec = jp_value(&j);
     }
     if (rec.tag != VT_DICT) rec = v_dict(dict_new());
@@ -3839,7 +4248,7 @@ static Value b_put(Interp *it, Value *args, int n) {
         if (!is_beonho(rec.as.d->items[i].key))
             dict_set(keep, rec.as.d->items[i].key, rec.as.d->items[i].val);
     GB b; gb_init(&b);
-    json_val(&b, v_dict(keep), 0, 0);
+    json_val(&b, v_dict(keep), -1, 0, fn);
     int64_t rowid = tab_next_rowid(t);
     DbRow *row = tab_insert(t, rowid);
     row->cells[0] = cell_int(rowid);
@@ -3896,7 +4305,7 @@ static Value b_store_fix(Interp *it, Value *args, int n) {
         if (!is_beonho(upd->items[i].key))
             dict_set(merged, upd->items[i].key, upd->items[i].val);
     GB b; gb_init(&b);
-    json_val(&b, v_dict(merged), 0, 0);
+    json_val(&b, v_dict(merged), -1, 0, fn);
     cell_clear(&t->rows[at].cells[1]);
     t->rows[at].cells[1] = cell_text(b.p, (uint32_t)b.n);
     free(b.p);

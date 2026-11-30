@@ -403,6 +403,8 @@ static Value binop_vals(Interp *it, int op, Value a, Value b) {
     case OP_DIV: {
         if (!is_num_v(a) || !is_num_v(b)) type_err2(it, "/", a, b);
         if (to_dbl(b) == 0) G_ERR0(it, ERR_DIV_ZERO);
+        if (a.tag != VT_FLOAT && b.tag != VT_FLOAT)      /* 정수끼리는 참값에서 한 번만 반올림 */
+            return v_float(int_div(a.tag == VT_INT ? a.as.i : a.as.b, b.tag == VT_INT ? b.as.i : b.as.b));
         return v_float(to_dbl(a) / to_dbl(b));
     }
     case OP_MOD: {
@@ -428,6 +430,8 @@ static Value binop_vals(Interp *it, int op, Value a, Value b) {
             const char *os = op == OP_LT ? "<" : op == OP_GT ? ">" : op == OP_LE ? "<=" : ">=";
             type_err2(it, os, a, b);
         }
+        /* v_cmp 의 0 은 '같다' 또는 '순서가 없다(NaN 이 끼었다)' 다 — <= 와 >= 는 정말 같을 때만 참 */
+        if (c == 0 && (op == OP_LE || op == OP_GE)) return v_bool(v_eq(a, b));
         return v_bool(op == OP_LT ? c < 0 : op == OP_GT ? c > 0 : op == OP_LE ? c <= 0 : c >= 0);
     }
     }
@@ -525,13 +529,15 @@ static Value slice_eval(Interp *it, Value obj, Node *sn, Node *en, Env *env) {
         Value sv = eval(it, sn, env);
         if (sv.tag == VT_INT) a = (long)sv.as.i;
         else if (sv.tag == VT_BOOL) a = sv.as.b;
-        else a = 0;
+        else if (sv.tag == VT_NIL) a = 0;
+        else G_ERR0(it, ERR_INDEX_INT);     /* 실수·문자열 경계를 조용히 무시했다 */
     }
     if (en) {
         Value ev = eval(it, en, env);
         if (ev.tag == VT_INT) b = (long)ev.as.i;
         else if (ev.tag == VT_BOOL) b = ev.as.b;
-        else b = n;
+        else if (ev.tag == VT_NIL) b = n;
+        else G_ERR0(it, ERR_INDEX_INT);
     }
     a = py_clamp(a, n, true); b = py_clamp(b, n, false);
     if (obj.tag == VT_STR) return v_str(str_sub_cp(obj.as.s, a, b));
@@ -656,9 +662,7 @@ static Value eval(Interp *it, Node *node, Env *env) {
         for (int i = 0; i < node->nitems; i++) {
             Value k = eval(it, node->items[2 * i], env);
             Value v = eval(it, node->items[2 * i + 1], env);
-            if (k.tag == VT_LIST || k.tag == VT_DICT || k.tag == VT_FUNC)
-                g_error(it, FMT_CALL_ERR, STR_TYPE_DICT, "unhashable type");
-            dict_set(d, k, v);
+            dict_set(d, k, v);          /* 목록·사전 키는 dict_set 이 거절한다 */
         }
         return v_dict(d);
     }
