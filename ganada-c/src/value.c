@@ -348,12 +348,14 @@ bool v_eq(Value a, Value b) {
         return x->len == y->len && memcmp(x->data, y->data, x->len) == 0;
     }
     case VT_LIST: {
+        if (a.as.l == b.as.l) return true;      /* 같은 목록은 NaN 을 담고 있어도 자기와 같다 */
         if (a.as.l->n != b.as.l->n) return false;
         for (long i = 0; i < a.as.l->n; i++)
             if (!v_eq(a.as.l->items[i], b.as.l->items[i])) return false;
         return true;
     }
     case VT_DICT: {
+        if (a.as.d == b.as.d) return true;
         if (a.as.d->n != b.as.d->n) return false;
         for (long i = 0; i < a.as.d->n; i++) {
             Value ov;
