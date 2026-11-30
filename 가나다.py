@@ -755,8 +755,13 @@ class Interp:
                 raise
             except Exception as e:
                 글 = str(e)
-                if isinstance(e, TypeError) and 글.startswith("unhashable type: '") and 글[18:-1] in _타입이름:
-                    raise HanError(f"사전 키로 쓸 수 없는 값입니다: {_타입이름[글[18:-1]]}")   # 빈도([[1]]) 등
+                # 빈도([[1]]) 등. 문구는 파이썬 판마다 다르다 — 3.14 는 "cannot use 'list' as a dict key
+                # (unhashable type: 'list')" — 그래서 가운데의 타입 이름만 찾는다.
+                표시 = "unhashable type: '"
+                if isinstance(e, TypeError) and 표시 in 글:
+                    타입 = 글[글.index(표시) + len(표시):].split("'")[0]
+                    if 타입 in _타입이름:
+                        raise HanError(f"사전 키로 쓸 수 없는 값입니다: {_타입이름[타입]}")
                 raise HanError(f"'{callee[1]}' 호출 오류: {e}")
         return self.apply_func(self.eval(callee, env), args)
 
