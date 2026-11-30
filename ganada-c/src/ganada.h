@@ -216,6 +216,8 @@ bool dict_get(Dict *d, Value key, Value *out);
 
 bool v_truthy(Value v);
 bool v_eq(Value a, Value b);
+double int_div(int64_t n, int64_t d);       /* 정수 나눗셈의 올바르게 반올림한 실수 (d != 0) */
+double int_div128(__int128 n, __int128 d);  /* 같은 것 — 64비트 정수 둘의 차(65비트)끼리도 */
 /* compare: -1/0/1; sets *err on incomparable */
 int v_cmp(Value a, Value b, bool *err);
 const char *v_typename(Value v);            /* tables.h strings */

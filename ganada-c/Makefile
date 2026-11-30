@@ -3,7 +3,7 @@ CFLAGS ?= -O2 -std=c11 -Wall -Wno-unused-function
 # Interpreter + LLVM codegen. na_rt.c is NOT linked into ganada — only into
 # user native binaries via `가나다 llvm` (compile_llvm in main.c passes it to clang).
 SRCS = src/main.c src/value.c src/lexer.c src/parser.c src/interp.c src/builtins.c src/gc.c src/codegen_llvm.c
-HDRS = src/ganada.h src/tables.h src/na_rt.h
+HDRS = src/ganada.h src/tables.h src/na_rt.h src/unitab.h
 NA_RT = src/na_rt.c
 # na_rt 소스는 바이트 배열로 실행 파일 안에 들어간다 — 설치하거나 옮긴 바이너리도 `가나다 빌드` 가
 # 되게(예전엔 바이너리 옆 src/na_rt.c 를 찾아서, 설치하면 늘 실패했다). 자동 생성물이라 커밋하지 않는다.
