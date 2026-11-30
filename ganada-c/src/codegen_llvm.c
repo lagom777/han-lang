@@ -394,7 +394,6 @@ static CgV emit_bin(CG *g, Node *n) {
     }
     if (op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE) {
         const char *ip = op == OP_LT ? "slt" : op == OP_GT ? "sgt" : op == OP_LE ? "sle" : "sge";
-        const char *fp = op == OP_LT ? "olt" : op == OP_GT ? "ogt" : op == OP_LE ? "ole" : "oge";
         int c = newtmp(g), r = newtmp(g);
         if (a.ty == TY_STR && b.ty == TY_STR) {
             int k = newtmp(g);
@@ -402,11 +401,9 @@ static CgV emit_bin(CG *g, Node *n) {
             release(g, a); release(g, b);
             E("  %%t%d = icmp %s i64 %%t%d, 0\n", c, ip, k);
         } else if (is_num(a.ty) && is_num(b.ty)) {
-            /* 인터프리터 v_cmp 는 double 로 비교한다 — 2^53 을 넘는 정수도 똑같이 */
-            int da = newtmp(g), db = newtmp(g);
-            E("  %%t%d = sitofp i64 %%t%d to double\n", da, a.t);
-            E("  %%t%d = sitofp i64 %%t%d to double\n", db, b.t);
-            E("  %%t%d = fcmp %s double %%t%d, %%t%d\n", c, fp, da, db);
+            /* 정수는 정수로 견준다 — 인터프리터의 v_cmp 와 같게. double 로 바꿔 견주면 2^53 위에서
+             * 서로 다른 수가 같아졌다(9007199254740993 > 9007199254740992 가 거짓). */
+            E("  %%t%d = icmp %s i64 %%t%d, %%t%d\n", c, ip, a.t, b.t);
         } else {
             cg_err(g, "LLVM: 문자열과 수의 크기 비교 (행 %d)", n->line);
             return CG_BAD;

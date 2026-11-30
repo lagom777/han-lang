@@ -1,6 +1,6 @@
 # 골든 코퍼스 인덱스 — tools/골든생성.py 가 만든다. 탭 구분. # 로 시작하는 줄은 주석.
 # 구분	이름	검사	코드	소스	기대	입력	작업	유래
-합계	케이스=318	예제=83	0	-	-	-	-	생성기가 기록한 총계
+합계	케이스=367	예제=83	0	-	-	-	-	생성기가 기록한 총계
 케이스	0001_test_hello	출력	0	ganada-c/tests/golden/케이스/0001_test_hello.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0001_test_hello.기대	-	ganada-c/tests/golden/케이스	test_hello
 케이스	0002_test_arith_and_concat	출력	0	ganada-c/tests/golden/케이스/0002_test_arith_and_concat.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0002_test_arith_and_concat.기대	-	ganada-c/tests/golden/케이스	test_arith_and_concat
 케이스	0003_test_arith_and_concat	출력	0	ganada-c/tests/golden/케이스/0003_test_arith_and_concat.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0003_test_arith_and_concat.기대	-	ganada-c/tests/golden/케이스	test_arith_and_concat
@@ -319,6 +319,55 @@
 케이스	0316_test_복합대입_색인_한번만	출력	0	ganada-c/tests/golden/케이스/0316_test_복합대입_색인_한번만.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0316_test_복합대입_색인_한번만.기대	-	ganada-c/tests/golden/케이스	test_복합대입_색인_한번만
 케이스	0317_test_복합대입_색인_한번만	출력	0	ganada-c/tests/golden/케이스/0317_test_복합대입_색인_한번만.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0317_test_복합대입_색인_한번만.기대	-	ganada-c/tests/golden/케이스	test_복합대입_색인_한번만
 케이스	0318_test_복합대입_색인_한번만	출력	0	ganada-c/tests/golden/케이스/0318_test_복합대입_색인_한번만.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0318_test_복합대입_색인_한번만.기대	-	ganada-c/tests/golden/케이스	test_복합대입_색인_한번만
+케이스	0319_test_사전키_같은값은_한키	출력	0	ganada-c/tests/golden/케이스/0319_test_사전키_같은값은_한키.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0319_test_사전키_같은값은_한키.기대	-	ganada-c/tests/golden/케이스	test_사전키_같은값은_한키
+케이스	0320_test_사전키_같은값은_한키	출력	0	ganada-c/tests/golden/케이스/0320_test_사전키_같은값은_한키.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0320_test_사전키_같은값은_한키.기대	-	ganada-c/tests/golden/케이스	test_사전키_같은값은_한키
+케이스	0321_test_사전키_같은값은_한키	출력	0	ganada-c/tests/golden/케이스/0321_test_사전키_같은값은_한키.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0321_test_사전키_같은값은_한키.기대	-	ganada-c/tests/golden/케이스	test_사전키_같은값은_한키
+케이스	0322_test_사전키_목록은_안된다	출력	0	ganada-c/tests/golden/케이스/0322_test_사전키_목록은_안된다.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0322_test_사전키_목록은_안된다.기대	-	ganada-c/tests/golden/케이스	test_사전키_목록은_안된다
+케이스	0323_test_큰정수_비교와_나눗셈	출력	0	ganada-c/tests/golden/케이스/0323_test_큰정수_비교와_나눗셈.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0323_test_큰정수_비교와_나눗셈.기대	-	ganada-c/tests/golden/케이스	test_큰정수_비교와_나눗셈
+케이스	0324_test_큰정수_비교와_나눗셈	출력	0	ganada-c/tests/golden/케이스/0324_test_큰정수_비교와_나눗셈.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0324_test_큰정수_비교와_나눗셈.기대	-	ganada-c/tests/golden/케이스	test_큰정수_비교와_나눗셈
+케이스	0325_test_큰정수_비교와_나눗셈	출력	0	ganada-c/tests/golden/케이스/0325_test_큰정수_비교와_나눗셈.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0325_test_큰정수_비교와_나눗셈.기대	-	ganada-c/tests/golden/케이스	test_큰정수_비교와_나눗셈
+케이스	0326_test_큰정수_비교와_나눗셈	출력	0	ganada-c/tests/golden/케이스/0326_test_큰정수_비교와_나눗셈.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0326_test_큰정수_비교와_나눗셈.기대	-	ganada-c/tests/golden/케이스	test_큰정수_비교와_나눗셈
+케이스	0327_test_큰정수_비교와_나눗셈	출력	0	ganada-c/tests/golden/케이스/0327_test_큰정수_비교와_나눗셈.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0327_test_큰정수_비교와_나눗셈.기대	-	ganada-c/tests/golden/케이스	test_큰정수_비교와_나눗셈
+케이스	0328_test_큰정수_비교와_나눗셈	출력	0	ganada-c/tests/golden/케이스/0328_test_큰정수_비교와_나눗셈.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0328_test_큰정수_비교와_나눗셈.기대	-	ganada-c/tests/golden/케이스	test_큰정수_비교와_나눗셈
+케이스	0329_test_내림차순도_안정_정렬	출력	0	ganada-c/tests/golden/케이스/0329_test_내림차순도_안정_정렬.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0329_test_내림차순도_안정_정렬.기대	-	ganada-c/tests/golden/케이스	test_내림차순도_안정_정렬
+케이스	0330_test_내림차순도_안정_정렬	출력	0	ganada-c/tests/golden/케이스/0330_test_내림차순도_안정_정렬.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0330_test_내림차순도_안정_정렬.기대	-	ganada-c/tests/golden/케이스	test_내림차순도_안정_정렬
+케이스	0331_test_합은_왼쪽부터_차례로	출력	0	ganada-c/tests/golden/케이스/0331_test_합은_왼쪽부터_차례로.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0331_test_합은_왼쪽부터_차례로.기대	-	ganada-c/tests/golden/케이스	test_합은_왼쪽부터_차례로
+케이스	0332_test_합은_왼쪽부터_차례로	출력	0	ganada-c/tests/golden/케이스/0332_test_합은_왼쪽부터_차례로.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0332_test_합은_왼쪽부터_차례로.기대	-	ganada-c/tests/golden/케이스	test_합은_왼쪽부터_차례로
+케이스	0333_test_합은_왼쪽부터_차례로	출력	0	ganada-c/tests/golden/케이스/0333_test_합은_왼쪽부터_차례로.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0333_test_합은_왼쪽부터_차례로.기대	-	ganada-c/tests/golden/케이스	test_합은_왼쪽부터_차례로
+케이스	0334_test_합은_왼쪽부터_차례로	출력	0	ganada-c/tests/golden/케이스/0334_test_합은_왼쪽부터_차례로.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0334_test_합은_왼쪽부터_차례로.기대	-	ganada-c/tests/golden/케이스	test_합은_왼쪽부터_차례로
+케이스	0335_test_문자열과_사전도_차례다	출력	0	ganada-c/tests/golden/케이스/0335_test_문자열과_사전도_차례다.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0335_test_문자열과_사전도_차례다.기대	-	ganada-c/tests/golden/케이스	test_문자열과_사전도_차례다
+케이스	0336_test_문자열과_사전도_차례다	출력	0	ganada-c/tests/golden/케이스/0336_test_문자열과_사전도_차례다.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0336_test_문자열과_사전도_차례다.기대	-	ganada-c/tests/golden/케이스	test_문자열과_사전도_차례다
+케이스	0337_test_문자열과_사전도_차례다	출력	0	ganada-c/tests/golden/케이스/0337_test_문자열과_사전도_차례다.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0337_test_문자열과_사전도_차례다.기대	-	ganada-c/tests/golden/케이스	test_문자열과_사전도_차례다
+케이스	0338_test_문자열과_사전도_차례다	출력	0	ganada-c/tests/golden/케이스/0338_test_문자열과_사전도_차례다.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0338_test_문자열과_사전도_차례다.기대	-	ganada-c/tests/golden/케이스	test_문자열과_사전도_차례다
+케이스	0339_test_문자열과_사전도_차례다	출력	0	ganada-c/tests/golden/케이스/0339_test_문자열과_사전도_차례다.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0339_test_문자열과_사전도_차례다.기대	-	ganada-c/tests/golden/케이스	test_문자열과_사전도_차례다
+케이스	0340_test_문자열과_사전도_차례다	출력	0	ganada-c/tests/golden/케이스/0340_test_문자열과_사전도_차례다.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0340_test_문자열과_사전도_차례다.기대	-	ganada-c/tests/golden/케이스	test_문자열과_사전도_차례다
+케이스	0341_test_문자열과_사전도_차례다	출력	0	ganada-c/tests/golden/케이스/0341_test_문자열과_사전도_차례다.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0341_test_문자열과_사전도_차례다.기대	-	ganada-c/tests/golden/케이스	test_문자열과_사전도_차례다
+케이스	0342_test_문자열과_사전도_차례다	출력	0	ganada-c/tests/golden/케이스/0342_test_문자열과_사전도_차례다.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0342_test_문자열과_사전도_차례다.기대	-	ganada-c/tests/golden/케이스	test_문자열과_사전도_차례다
+케이스	0343_test_제이슨_쓰기	출력	0	ganada-c/tests/golden/케이스/0343_test_제이슨_쓰기.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0343_test_제이슨_쓰기.기대	-	ganada-c/tests/golden/케이스	test_제이슨_쓰기
+케이스	0344_test_제이슨_쓰기	출력	0	ganada-c/tests/golden/케이스/0344_test_제이슨_쓰기.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0344_test_제이슨_쓰기.기대	-	ganada-c/tests/golden/케이스	test_제이슨_쓰기
+케이스	0345_test_제이슨_쓰기	출력	0	ganada-c/tests/golden/케이스/0345_test_제이슨_쓰기.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0345_test_제이슨_쓰기.기대	-	ganada-c/tests/golden/케이스	test_제이슨_쓰기
+케이스	0346_test_제이슨_쓰기	출력	0	ganada-c/tests/golden/케이스/0346_test_제이슨_쓰기.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0346_test_제이슨_쓰기.기대	-	ganada-c/tests/golden/케이스	test_제이슨_쓰기
+케이스	0347_test_제이슨_쓰기	출력	0	ganada-c/tests/golden/케이스/0347_test_제이슨_쓰기.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0347_test_제이슨_쓰기.기대	-	ganada-c/tests/golden/케이스	test_제이슨_쓰기
+케이스	0348_test_제이슨_쓰기	출력	0	ganada-c/tests/golden/케이스/0348_test_제이슨_쓰기.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0348_test_제이슨_쓰기.기대	-	ganada-c/tests/golden/케이스	test_제이슨_쓰기
+케이스	0349_test_제이슨_읽기_수_문법	출력	0	ganada-c/tests/golden/케이스/0349_test_제이슨_읽기_수_문법.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0349_test_제이슨_읽기_수_문법.기대	-	ganada-c/tests/golden/케이스	test_제이슨_읽기_수_문법
+케이스	0350_test_제이슨_읽기_수_문법	출력	0	ganada-c/tests/golden/케이스/0350_test_제이슨_읽기_수_문법.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0350_test_제이슨_읽기_수_문법.기대	-	ganada-c/tests/golden/케이스	test_제이슨_읽기_수_문법
+케이스	0351_test_제이슨_읽기_수_문법	출력	0	ganada-c/tests/golden/케이스/0351_test_제이슨_읽기_수_문법.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0351_test_제이슨_읽기_수_문법.기대	-	ganada-c/tests/golden/케이스	test_제이슨_읽기_수_문법
+케이스	0352_test_바꾸기_빈_패턴	출력	0	ganada-c/tests/golden/케이스/0352_test_바꾸기_빈_패턴.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0352_test_바꾸기_빈_패턴.기대	-	ganada-c/tests/golden/케이스	test_바꾸기_빈_패턴
+케이스	0353_test_천단위_실수	출력	0	ganada-c/tests/golden/케이스/0353_test_천단위_실수.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0353_test_천단위_실수.기대	-	ganada-c/tests/golden/케이스	test_천단위_실수
+케이스	0354_test_유니코드_대소문자와_판별	출력	0	ganada-c/tests/golden/케이스/0354_test_유니코드_대소문자와_판별.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0354_test_유니코드_대소문자와_판별.기대	-	ganada-c/tests/golden/케이스	test_유니코드_대소문자와_판별
+케이스	0355_test_유니코드_대소문자와_판별	출력	0	ganada-c/tests/golden/케이스/0355_test_유니코드_대소문자와_판별.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0355_test_유니코드_대소문자와_판별.기대	-	ganada-c/tests/golden/케이스	test_유니코드_대소문자와_판별
+케이스	0356_test_유니코드_대소문자와_판별	출력	0	ganada-c/tests/golden/케이스/0356_test_유니코드_대소문자와_판별.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0356_test_유니코드_대소문자와_판별.기대	-	ganada-c/tests/golden/케이스	test_유니코드_대소문자와_판별
+케이스	0357_test_유니코드_대소문자와_판별	출력	0	ganada-c/tests/golden/케이스/0357_test_유니코드_대소문자와_판별.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0357_test_유니코드_대소문자와_판별.기대	-	ganada-c/tests/golden/케이스	test_유니코드_대소문자와_판별
+케이스	0358_test_숫자_문자열_문법	출력	0	ganada-c/tests/golden/케이스/0358_test_숫자_문자열_문법.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0358_test_숫자_문자열_문법.기대	-	ganada-c/tests/golden/케이스	test_숫자_문자열_문법
+케이스	0359_test_숫자_문자열_문법	출력	0	ganada-c/tests/golden/케이스/0359_test_숫자_문자열_문법.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0359_test_숫자_문자열_문법.기대	-	ganada-c/tests/golden/케이스	test_숫자_문자열_문법
+케이스	0360_test_숫자_문자열_문법	출력	0	ganada-c/tests/golden/케이스/0360_test_숫자_문자열_문법.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0360_test_숫자_문자열_문법.기대	-	ganada-c/tests/golden/케이스	test_숫자_문자열_문법
+케이스	0361_test_연산은_타입을_가린다	출력	0	ganada-c/tests/golden/케이스/0361_test_연산은_타입을_가린다.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0361_test_연산은_타입을_가린다.기대	-	ganada-c/tests/golden/케이스	test_연산은_타입을_가린다
+케이스	0362_test_날짜시간_경계	출력	0	ganada-c/tests/golden/케이스/0362_test_날짜시간_경계.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0362_test_날짜시간_경계.기대	-	ganada-c/tests/golden/케이스	test_날짜시간_경계
+케이스	0363_test_반올림_자릿수와_거듭제곱	출력	0	ganada-c/tests/golden/케이스/0363_test_반올림_자릿수와_거듭제곱.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0363_test_반올림_자릿수와_거듭제곱.기대	-	ganada-c/tests/golden/케이스	test_반올림_자릿수와_거듭제곱
+케이스	0364_test_반올림_자릿수와_거듭제곱	출력	0	ganada-c/tests/golden/케이스/0364_test_반올림_자릿수와_거듭제곱.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0364_test_반올림_자릿수와_거듭제곱.기대	-	ganada-c/tests/golden/케이스	test_반올림_자릿수와_거듭제곱
+케이스	0365_test_수가_아니면_오류	출력	0	ganada-c/tests/golden/케이스/0365_test_수가_아니면_오류.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0365_test_수가_아니면_오류.기대	-	ganada-c/tests/golden/케이스	test_수가_아니면_오류
+케이스	0366_test_수가_아니면_오류	출력	0	ganada-c/tests/golden/케이스/0366_test_수가_아니면_오류.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0366_test_수가_아니면_오류.기대	-	ganada-c/tests/golden/케이스	test_수가_아니면_오류
+케이스	0367_test_너무_긴_결과는_만들기_전에	출력	0	ganada-c/tests/golden/케이스/0367_test_너무_긴_결과는_만들기_전에.ㄱㄴㄷ	ganada-c/tests/golden/케이스/0367_test_너무_긴_결과는_만들기_전에.기대	-	ganada-c/tests/golden/케이스	test_너무_긴_결과는_만들기_전에
 예제	ai	출력	0	examples/ai.ㄱㄴㄷ	ganada-c/tests/golden/예제/ai.기대	-	임시	ai.ㄱㄴㄷ
 예제	ai_classify	출력	0	examples/ai_classify.ㄱㄴㄷ	ganada-c/tests/golden/예제/ai_classify.기대	-	임시	ai_classify.ㄱㄴㄷ
 예제	ai_extract	출력	0	examples/ai_extract.ㄱㄴㄷ	ganada-c/tests/golden/예제/ai_extract.기대	-	임시	ai_extract.ㄱㄴㄷ
