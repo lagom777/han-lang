@@ -58,6 +58,8 @@
         손 글합치기,   2, 1             # 30
         손 채운열열,   3, 1             # 31
         손 바이트읽기, 1, 1             # 32
+        손 글되풀이,   2, 1             # 33 글 * 수
+        손 수되풀이,   2, 1             # 34 수 * 글
 
 _start:
         # 빈 칸을 얻는다. 건드린 쪽만 실제로 쓴다
@@ -383,10 +385,6 @@ _start:
         push rdi
         push rbx
         push r9                         # 얇은 인자도 뿌리다: 기계 더미와 함께 훑는다
-        mov edi, 셈표                   # 치운 자리에는 다른 글이 온다. 세어 둔 것을 잊는다
-        mov ecx, 셈칸수 * 8
-        xor eax, eax
-        rep stosq
         mov qword ptr [못찾은], -1
         mov r12, BITS
         mov r14, OBJ + 8
@@ -413,7 +411,22 @@ _start:
         call 훑기
         jmp 1b
 
-2:      # 쓸기: 덩이를 차례로 밟는다. rdx = 이어진 빈 덩이의 처음
+2:      # 치울 글의 셈칸은 잊는다: 그 자리에 다른 글이 온다
+        mov r8d, 셈표
+        mov ecx, 셈칸수
+9:      mov rax, [r8]
+        mov rdx, rax
+        sub rdx, r14
+        cmp rdx, r11
+        jae 10f                         # 원문에 적힌 글이거나 빈 셈칸
+        test byte ptr [rax - 8], 1
+        jnz 10f
+        mov qword ptr [r8], 0
+10:     add r8d, 64
+        dec ecx
+        jnz 9b
+
+        # 쓸기: 덩이를 차례로 밟는다. rdx = 이어진 빈 덩이의 처음
         lea rsi, [r14 - 8]
         mov rdi, [꼭대기]
         mov r8d, 빈사슬
@@ -599,6 +612,38 @@ _start:
         rep movsb
         ret
 
+# 되풀이. 수가 0 이거나 음수면 빈 글이다
+수되풀이:
+        xchg rdi, rsi
+글되풀이:
+        손머리
+        test rsi, rsi
+        jle 1f
+        mov rax, [rdi]
+        test rax, rax
+        jz 1f
+        mul rsi
+        jc 자리오류
+        push rdi
+        mov rdi, rax
+        call 글새로
+        pop rsi
+        mov rcx, [rsi]
+        mov rdx, [rax]                  # 아직 안 적은 바이트
+        add rsi, 8
+        lea rdi, [rax + 8]
+2:      sub rdx, rcx
+        rep movsb
+        jz 3f
+        lea rsi, [rax + 8]              # 여태 적은 만큼을 다시 베낀다: 갈 때마다 두 배
+        mov rcx, rdi
+        sub rcx, rsi
+        cmp rcx, rdx
+        cmova rcx, rdx
+        jmp 2b
+1:      lea rax, [rip + 빈글]
+3:      ret
+
 # 견줌은 바이트 차례다. UTF-8 이라 글자 번호 차례와 같다
 글같다:
         xor eax, eax
@@ -666,13 +711,7 @@ _start:
         xor edx, edx
         sub rcx, 16
         jb 2f
-        mov edx, 0xBFBFBFBF             # 열여섯 바이트씩: -65 보다 크면 글자의 처음
-        movd xmm1, edx
-        pshufd xmm1, xmm1, 0
-        mov edx, 0x01010101
-        movd xmm2, edx
-        pshufd xmm2, xmm2, 0
-        pxor xmm3, xmm3
+        call 셈벡터
         pxor xmm4, xmm4
 1:      movdqu xmm0, [rsi]
         pcmpgtb xmm0, xmm1
@@ -720,66 +759,121 @@ _start:
         mov [r8 + 24], rax
         mov [r8 + 32], rax
         mov [r8 + 40], rax
+        mov [r8 + 48], rax
         ret
 
 # rdi = 글, rsi = 글자 번호 → rax = 그 글자의 바이트 자리. 번호 = 글자 수면 글의 끝이다.
 # 더 크거나 음수면 CF=1 이고 rdx = 글자 수. rdi·rsi·r12 를 지킨다.
-# 글마다 요즘 본 두 자리를 적어 두고, 글의 처음과 끝과 그 두 자리 가운데 가장 가까운 데서 걷는다.
-# 그래서 앞에서든 뒤에서든 차례로 읽으면 긴 글도 한 번에 한 걸음이다
+# 모두 한 바이트 글자면 번호가 곧 자리다. 아니면 글마다 적어 둔 두 자리와 글의 처음과 끝 가운데 가장
+# 가까운 데서 걷는다. 가까우면 그 자리를 옮기고, 멀면 오래 안 쓴 쪽에 적는다. 그래서 앞에서든 뒤에서든
+# 양쪽에서든 차례로 읽으면 긴 글도 한 번에 한 걸음이다
 글자리:
         call 셈칸
         mov rdx, [r8 + 8]
         cmp rsi, rdx
-        ja 7f                           # 부호 없이: 음수도 걸린다
+        ja 9f                           # 부호 없이: 음수도 걸린다
+        cmp rdx, [rdi]
+        je 8f
         lea r11, [r8 + 16]              # r11 = 가까운 쪽, rcx = 거기서 몇 걸음
         mov rcx, rsi
         sub rcx, [r11]
         mov rax, rcx
         neg rax
         cmovns rcx, rax
-        lea r8, [r8 + 32]
         mov r14, rsi
-        sub r14, [r8]
+        sub r14, [r8 + 32]
         mov rax, r14
         neg rax
         cmovns r14, rax
+        lea rax, [r8 + 32]
         cmp r14, rcx
-        cmovb r11, r8
+        cmovb r11, rax
         cmovb rcx, r14
         mov rax, [r11 + 8]
         mov r14, rsi
         sub r14, [r11]                  # 음수면 뒤로 걷는다
+        cmp rcx, 64
+        jbe 1f
+        lea r11, [r8 + 16]              # 멀다: 마지막에 적은 쪽이 아닌 쪽에 적는다
+        cmp r11, [r8 + 48]
+        jne 1f
+        add r11, 16
+1:      mov [r8 + 48], r11
         cmp rsi, rcx
-        jae 1f
+        jae 2f
         xor eax, eax                    # 글의 처음이 더 가깝다
         mov rcx, rsi
         mov r14, rsi
-1:      sub rdx, rsi
+2:      sub rdx, rsi
         cmp rdx, rcx
-        jae 2f
+        jae 3f
         mov rax, [rdi]                  # 글의 끝이 더 가깝다
         mov rcx, rdx
         mov r14, -1
-2:      test rcx, rcx
-        jz 5f
-        test r14, r14
-        js 4f
-3:      inc rax                         # 끝에 붙은 줄바꿈이 울타리다
+3:      test r14, r14
+        js 5f
+        # 앞으로 rcx 걸음. 멀면 열여섯 바이트씩, 그 안에서 시작하는 글자만큼 뺀다
+        cmp rcx, 16
+        jbe 4f
+        call 셈벡터
+11:     movdqu xmm0, [rdi + rax + 9]
+        add rax, 16
+        call 열여섯세기
+        sub rcx, rdx
+        cmp rcx, 16
+        ja 11b
+4:      jrcxz 7f
+12:     inc rax                         # 끝에 붙은 줄바꿈이 울타리다
         cmp byte ptr [rdi + rax + 8], -64
-        jl 3b
+        jl 12b
         dec rcx
-        jnz 3b
-        jmp 5f
-4:      dec rax
+        jnz 12b
+        jmp 7f
+5:      # 뒤로
+        cmp rcx, 16
+        jbe 6f
+        call 셈벡터
+13:     sub rax, 16
+        movdqu xmm0, [rdi + rax + 8]
+        call 열여섯세기
+        sub rcx, rdx
+        cmp rcx, 16
+        ja 13b
+6:      jrcxz 7f
+14:     dec rax
         cmp byte ptr [rdi + rax + 8], -64
-        jl 4b
+        jl 14b
         dec rcx
-        jnz 4b
-5:      mov [r11], rsi
+        jnz 14b
+7:      mov [r11], rsi
         mov [r11 + 8], rax
         clc
         ret
-7:      stc
+8:      mov rax, rsi
+        clc
+        ret
+9:      stc
+        ret
+
+# 글자의 처음을 열여섯 바이트씩 세는 데 쓰는 값. rdx 를 버린다
+셈벡터:
+        mov edx, 0xBFBFBFBF             # -65 보다 크면 글자의 처음이다
+        movd xmm1, edx
+        pshufd xmm1, xmm1, 0
+        mov edx, 0x01010101
+        movd xmm2, edx
+        pshufd xmm2, xmm2, 0
+        pxor xmm3, xmm3
+        ret
+# xmm0 의 열여섯 바이트 가운데 글자의 처음은 몇인가 → rdx
+열여섯세기:
+        pcmpgtb xmm0, xmm1
+        pand xmm0, xmm2
+        psadbw xmm0, xmm3
+        movd edx, xmm0
+        psrldq xmm0, 8
+        movd r14d, xmm0
+        add edx, r14d
         ret
 
 글읽기:
@@ -1027,6 +1121,7 @@ _start:
         call 수읽기
         cmp edx, 1
         jb 1f
+        mov r12, rdi                    # 알림이 이 글을 보여 준다
         mov edi, 까닭_수아님
         je 손오류
         mov edi, 까닭_넘침
@@ -1614,7 +1709,34 @@ _start:
         call 붙임
         mov rax, r13
         call 붙수
-3:      mov byte ptr [rdi], 10
+3:      cmp ebp, 까닭_수아님
+        jne 7f
+        # 무슨 글이었는지 앞 60바이트까지 보인다. 줄바꿈 같은 것은 빈칸으로
+        lea rsi, [rip + 말따옴]
+        call 붙임
+        lea r11, [rip + 말닫음]
+        mov rcx, [r12]
+        lea rsi, [r12 + 8]
+        cmp rcx, 60
+        jbe 5f
+        lea r11, [rip + 말줄임]
+        mov ecx, 60
+4:      cmp byte ptr [rsi + rcx], -64   # 글자 가운데서 자르지 않는다
+        jge 5f
+        dec ecx
+        jnz 4b
+5:      jrcxz 6f
+        lodsb
+        mov ah, ' '
+        cmp al, ' '
+        jae 8f
+        mov al, ah
+8:      stosb
+        dec ecx
+        jmp 5b
+6:      mov rsi, r11
+        call 붙임
+7:      mov byte ptr [rdi], 10
         inc edi
         mov edx, edi
         sub edx, MSGBUF
@@ -1677,6 +1799,9 @@ _start:
         말 말길이, ", 길이 "
         말 말시작, " — 시작 "
         말 말끝, ", 끝 "
+        말 말따옴, " — \""
+        말 말닫음, "\""
+        말 말줄임, "…\""
         말 말못얻음, "실행 오류: 기억할 자리를 얻을 수 없다\n"
 
         말 까닭1, "셈이 64비트를 넘쳤다"
