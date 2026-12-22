@@ -152,7 +152,6 @@ struct Interp {
     int depth;
     char *base_dir;
     FILE *out;
-    Str *ai_model;
     /* intern table */
     char **itab; uint32_t icap, in;
     /* interned pointers */

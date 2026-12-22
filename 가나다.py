@@ -14,8 +14,6 @@ import os
 import math
 import random as _random
 import json as _json
-import urllib.error
-import urllib.request
 import unicodedata
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
@@ -923,163 +921,6 @@ def _거꾸로(interp, args):         # 거꾸로(목록|문자열) → 뒤집�
     return list(reversed(x))
 
 
-# AI 회사마다 다른 것. 중간 업체를 거치지 않고 그 회사 서버를 바로 부른다.
-# 주소변수(…_BASE_URL)는 회사들의 공식 SDK 가 쓰는 이름과 뜻 그대로다 — 같은 형식의 다른 서버로 보낼 때 쓴다(키도 그리 간다).
-_AI회사들 = {
-    'Anthropic': {'키': 'ANTHROPIC_API_KEY', '주소변수': 'ANTHROPIC_BASE_URL', '주소': 'https://api.anthropic.com',
-                  '길': '/v1/messages', '모델': 'claude-opus-5-6'},
-    'OpenAI': {'키': 'OPENAI_API_KEY', '주소변수': 'OPENAI_BASE_URL', '주소': 'https://api.openai.com/v1',
-               '길': '/chat/completions', '모델': 'gpt-6-luna'},
-}
-_기본AI회사 = 'Anthropic'           # 모델을 안 정했고 키가 둘 다 있거나 둘 다 없을 때
-_AI최대토큰 = 16000                 # Anthropic 은 답 길이의 상한을 꼭 보내야 한다
-
-
-class _되돌림안함(urllib.request.HTTPRedirectHandler):
-    """다른 주소로 넘기는 응답(3xx)을 따라가지 않는다 — 인증 키가 엉뚱한 서버로 간다."""
-    def redirect_request(self, *a, **k):
-        return None
-
-
-def _ai_환경(이름):
-    return (os.environ.get(이름) or '').strip()
-
-
-def _ai_회사(model):               # 모델 이름 → 회사. 이름을 안 정했으면(None) 키가 있는 회사
-    if model is not None:
-        return 'Anthropic' if model.startswith('claude') else 'OpenAI'
-    차례 = sorted(_AI회사들, key=lambda c: c != _기본AI회사)
-    return next((c for c in 차례 if _ai_환경(_AI회사들[c]['키'])), _기본AI회사)
-
-
-def _모델이름(v):                    # 없음·빈 문자열은 '안 정함'(None)
-    return None if v is None or v == '' else 문자열화(v)
-
-
-def _속(값, *길):                   # 겹친 JSON 에서 길을 따라 꺼낸다 — 없으면 None
-    for k in 길:
-        if isinstance(k, str) and isinstance(값, dict):
-            값 = 값.get(k)
-        elif isinstance(k, int) and isinstance(값, list) and k < len(값):
-            값 = 값[k]
-        else:
-            return None
-    return 값
-
-
-def _ai_call(interp, system, user, model):   # 공통 호출 (질문·체계질문·분류·요약·번역·추출)
-    model = _모델이름(model)
-    if model is None:
-        model = getattr(interp, 'ai_model', None)
-    이름 = _ai_회사(model)
-    회사 = _AI회사들[이름]
-    key = _ai_환경(회사['키'])
-    if not key:                    # 키 없으면 안내 stub(오프라인에서도 안전)
-        필요 = 회사['키'] if model is not None else ' 나 '.join(c['키'] for c in _AI회사들.values())
-        return f'[AI 키 없음] {필요}를 설정하면 실제 답을 받아요. (물음: {user[:30]})'
-    주소 = (_ai_환경(회사['주소변수']) or 회사['주소']).rstrip('/')
-    if any(not '!' <= c <= '~' for c in key):
-        raise HanError(f"AI 호출 실패: {회사['키']} 에 쓸 수 없는 글자가 있습니다")
-    if not 주소.startswith(('http://', 'https://')) or any(not '!' <= c <= '~' for c in 주소):
-        raise HanError(f"AI 호출 실패: {회사['주소변수']} 은 http:// 나 https:// 로 시작하는 주소여야 합니다")
-    보냄 = {'model': model if model is not None else 회사['모델'], 'messages': [{'role': 'user', 'content': user}]}
-    if 이름 == 'Anthropic':
-        머리 = {'x-api-key': key, 'anthropic-version': '2026-10-21'}
-        보냄['max_tokens'] = _AI최대토큰
-        if system:
-            보냄['system'] = system
-    else:
-        머리 = {'Authorization': 'Bearer ' + key}
-        if system:
-            보냄['messages'].insert(0, {'role': 'system', 'content': system})
-    try:
-        req = urllib.request.Request(주소 + 회사['길'], data=_json.dumps(보냄).encode('utf-8'),
-                                     headers=dict(머리, **{'Content-Type': 'application/json'}))
-        try:                       # 긴 답은 다 쓸 때까지 한 바이트도 안 온다 — 공식 SDK 처럼 10분까지 기다린다
-            with urllib.request.build_opener(_되돌림안함).open(req, timeout=600) as r:
-                상태, 본문 = r.status, r.read()
-        except urllib.error.HTTPError as e:
-            상태, 본문 = e.code, e.read()
-    except Exception as e:
-        raise HanError('AI 호출 실패: ' + str(e))
-    try:
-        data = _json.loads(본문.decode('utf-8'))
-    except ValueError:
-        data = None
-    문구 = _속(data, 'error')       # {"error": {"message": …}} 또는 {"error": "…"}
-    if isinstance(문구, dict):
-        문구 = 문구.get('message')
-    if not isinstance(문구, str) or not 문구:
-        문구 = None
-    if not 200 <= 상태 < 300:
-        raise HanError(f'AI 호출 실패: HTTP {상태}' + (f' — {문구}' if 문구 else ''))
-    if 문구:                        # 200 으로 오는 오류도 있다
-        raise HanError('AI 호출 실패: ' + 문구)
-    if 이름 == 'Anthropic':         # content 는 조각들의 목록 — 생각(thinking) 조각은 빼고 글만 잇는다
-        조각들, 까닭 = _속(data, 'content'), _속(data, 'stop_reason')
-        답 = None
-        if isinstance(조각들, list):
-            글들 = [_속(b, 'text') for b in 조각들 if _속(b, 'type') == 'text']
-            답 = ''.join(글 for 글 in 글들 if isinstance(글, str))
-    else:
-        답, 까닭 = _속(data, 'choices', 0, 'message', 'content'), _속(data, 'choices', 0, 'finish_reason')
-    if 까닭 == 'refusal':
-        raise HanError('AI 호출 실패: 모델이 답을 거절했습니다')
-    # 빈 답은 제대로 끝났을 때만 답이다(뽑을 값이 없는 추출 등) — 길이 한도에 걸려 빈 것은 오류
-    if not isinstance(답, str) or (not 답 and 까닭 not in (None, 'end_turn', 'stop', 'stop_sequence')):
-        raise HanError('AI 호출 실패: 응답에 답이 없습니다' + (f' ({까닭})' if isinstance(까닭, str) and 까닭 else ''))
-    return 답
-
-
-def _모델(interp, args):           # 모델([이름]) → 이름 주면 이후 질문 기본 모델 설정, 항상 현재 모델 반환
-    if args:
-        interp.ai_model = _모델이름(args[0])
-    정함 = getattr(interp, 'ai_model', None)
-    return 정함 if 정함 is not None else _AI회사들[_ai_회사(None)]['모델']
-
-
-def _질문(interp, args):           # AI에게 묻기 — 질문(프롬프트[, 모델])
-    prompt = 문자열화(args[0]) if args else ''
-    return _ai_call(interp, None, prompt, args[1] if len(args) > 1 else None)
-
-
-def _체계질문(interp, args):       # 체계질문(시스템, 사용자[, 모델]) — 시스템 프롬프트로 AI 행동 제어
-    system = 문자열화(args[0]) if args else ''
-    user = 문자열화(args[1]) if len(args) > 1 else ''
-    return _ai_call(interp, system, user, args[2] if len(args) > 2 else None)
-
-
-def _분류(interp, args):           # 분류(텍스트, 보기목록[, 모델]) → 보기 중 하나로 분류(LLM). 감정·의도·카테고리
-    text = 문자열화(args[0]) if args else ''
-    choices = args[1] if len(args) > 1 else []
-    labels = ', '.join(문자열화(c) for c in choices)
-    system = '다음 텍스트를 주어진 보기 중 정확히 하나로 분류하고, 그 보기 라벨만 출력하세요.'
-    user = '텍스트: ' + text + '\n보기: ' + labels
-    return _ai_call(interp, system, user, args[2] if len(args) > 2 else None)
-
-
-def _요약(interp, args):           # 요약(텍스트[, 문장수][, 모델]) → LLM으로 N문장 요약. 대표 AI 작업.
-    text = 문자열화(args[0]) if args else ''
-    n = args[1] if len(args) > 1 else 3
-    system = '다음 텍스트를 핵심만 담아 ' + 문자열화(n) + '문장 이내로 간결히 요약하세요. 요약문만 출력하세요.'
-    return _ai_call(interp, system, text, args[2] if len(args) > 2 else None)
-
-
-def _번역(interp, args):           # 번역(텍스트, 목표언어[, 모델]) → LLM으로 번역. 대표 AI 작업.
-    text = 문자열화(args[0]) if args else ''
-    lang = 문자열화(args[1]) if len(args) > 1 else '영어'
-    system = '다음 텍스트를 ' + lang + '(으)로 자연스럽게 번역하세요. 번역문만 출력하세요.'
-    return _ai_call(interp, system, text, args[2] if len(args) > 2 else None)
-
-
-def _추출(interp, args):           # 추출(텍스트, 지시[, 모델]) → 텍스트에서 지시대로 정보만 뽑기(LLM). 구조화 대표 작업.
-    text = 문자열화(args[0]) if args else ''
-    instruction = 문자열화(args[1]) if len(args) > 1 else '핵심 정보'
-    system = '다음 텍스트에서 요청한 정보만 뽑아 값만 출력하세요. 설명·문장 없이 값만.'
-    user = '요청: ' + instruction + '\n텍스트: ' + text
-    return _ai_call(interp, system, user, args[2] if len(args) > 2 else None)
-
-
 def _대문자(interp, args):
     return args[0].upper()
 
@@ -1100,7 +941,7 @@ def _오른다듬기(interp, args):      # 오른쪽(뒤) 공백만 제거
     return args[0].rstrip()
 
 
-def _말줄임(interp, args):          # 말줄임(문자열, 최대길이) → 길면 잘라 "…" 붙임(UI 표시·프롬프트 트림)
+def _말줄임(interp, args):          # 말줄임(문자열, 최대길이) → 길면 잘라 "…" 붙임(UI 표시용)
     s = 문자열화(args[0])
     n = int(args[1]) if len(args) > 1 else 0
     return s if len(s) <= n else s[:max(0, n)] + "…"
@@ -1398,7 +1239,7 @@ def _키있나(interp, args):         # 키있나(사전, 키) → 키 존재 �
     return isinstance(args[0], dict) and args[1] in args[0]
 
 
-def _제이슨파싱(interp, args):      # JSON 문자열 → 값 (LLM 출력·API 응답)
+def _제이슨파싱(interp, args):      # JSON 문자열 → 값 (API 응답·설정 파일)
     return _json.loads(args[0])
 
 
@@ -1995,13 +1836,6 @@ BUILTINS = {
     '위치': _위치,
     '합치기': _합치기,
     '거꾸로': _거꾸로,
-    '모델': _모델,
-    '질문': _질문,
-    '체계질문': _체계질문,
-    '분류': _분류,
-    '요약': _요약,
-    '번역': _번역,
-    '추출': _추출,
     '대문자': _대문자,
     '소문자': _소문자,
     '다듬기': _다듬기,

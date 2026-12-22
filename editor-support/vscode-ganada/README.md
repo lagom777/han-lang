@@ -6,7 +6,7 @@
 - **키워드**(`keyword.control`): 함수 만약 아니면 동안 반복 반환 멈춤 계속 시도 잡기 람다 가져오기
 - **연산 예약어**(`keyword.operator.word`): 부터 까지 에서 를 그리고 또는 아니다
 - **상수**(`constant.language`): 참 거짓 없음
-- **내장함수**(`support.function.builtin`): 129개 전부(출력·질문·서버·저장소·문서·외부실행 등) — 목록의 출처는 `ganada-c/src/tables.h` 의 `BUILTIN_NAMES`(참조 구현 `가나다.py` 의 `BUILTINS` 와 같은 집합)
+- **내장함수**(`support.function.builtin`): 122개 전부(출력·정렬·서버·저장소·문서·외부실행 등) — 목록의 출처는 `ganada-c/src/tables.h` 의 `BUILTIN_NAMES`(참조 구현 `가나다.py` 의 `BUILTINS` 와 같은 집합)
 - **문자열** `"..."`(이스케이프 `\n \t \" \\`), **숫자**, **주석** `#`
 - 언어 설정: 줄 주석 `#`, 괄호 `{} [] ()` 자동 닫기/짝맞춤
 
