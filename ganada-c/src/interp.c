@@ -46,7 +46,6 @@ Interp *interp_new(void) {
     gc_set_interp(it);
     it->out = stdout;
     it->base_dir = strdup(".");
-    it->ai_model = str_from(STR_DEFAULT_MODEL);
     for (int i = 0; i < NUM_KEYWORDS; i++)
         it->kw_ptr[i] = intern_cz(it, KEYWORD_TABLE[i]);
     for (int i = 0; i < B_COUNT; i++)

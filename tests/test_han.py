@@ -248,54 +248,6 @@ def test_range_for_still_works():
     assert run('반복 i 를 1 부터 3 까지 { 출력(i) }') == "1\n2\n3\n"
 
 
-def test_ai_질문_stub_without_key():
-    # 키 없을 때: 실제 호출 대신 안내 stub 반환(오프라인 안전·크래시 X)
-    os.environ.pop('OPENROUTER_API_KEY', None)
-    out = run('출력(질문("안녕"))')
-    assert 'AI 키 없음' in out
-
-
-def test_ai_체계질문_stub_without_key():
-    # 시스템+사용자 프롬프트. 키 없으면 마지막(사용자) 메시지를 echo하는 stub
-    os.environ.pop('OPENROUTER_API_KEY', None)
-    out = run('출력(체계질문("너는 시인이다", "바다를 한 줄로"))')
-    assert 'AI 키 없음' in out and '바다를' in out
-
-
-def test_ai_분류_stub_without_key():
-    # 분류: 텍스트+보기를 사용자 프롬프트로 구성해 LLM 호출(키 없으면 stub, 보기 라벨 포함)
-    os.environ.pop('OPENROUTER_API_KEY', None)
-    out = run('출력(분류("이 영화 최고!", ["긍정", "부정"]))')
-    assert 'AI 키 없음' in out and '긍정' in out  # 보기가 프롬프트에 반영됨
-
-
-def test_ai_요약_stub_without_key():
-    # 요약: 텍스트를 사용자 프롬프트로 LLM 호출(키 없으면 stub, 입력 텍스트 반영)
-    os.environ.pop('OPENROUTER_API_KEY', None)
-    out = run('출력(요약("오늘 회의에서 신제품 출시 일정을 정했다.", 2))')
-    assert 'AI 키 없음' in out and '오늘' in out  # 텍스트가 프롬프트에 반영됨
-    # 문장수 인자 없이도 동작(기본값)
-    assert 'AI 키 없음' in run('출력(요약("긴 글 요약 테스트"))')
-
-
-def test_ai_번역_stub_without_key():
-    # 번역: 텍스트를 사용자 프롬프트로 LLM 호출(키 없으면 stub, 입력 텍스트 반영)
-    os.environ.pop('OPENROUTER_API_KEY', None)
-    out = run('출력(번역("안녕하세요", "영어"))')
-    assert 'AI 키 없음' in out and '안녕하세요' in out  # 텍스트가 프롬프트에 반영됨
-    # 목표 언어 인자 없이도 동작(기본=영어)
-    assert 'AI 키 없음' in run('출력(번역("반갑습니다"))')
-
-
-def test_ai_추출_stub_without_key():
-    # 추출: 텍스트+지시를 사용자 프롬프트로 LLM 호출(키 없으면 stub, 지시 반영)
-    os.environ.pop('OPENROUTER_API_KEY', None)
-    out = run('출력(추출("연락처: 010-1234-5678 입니다", "전화번호"))')
-    assert 'AI 키 없음' in out and '전화번호' in out  # 지시가 프롬프트에 반영됨
-    # 지시 인자 없이도 동작(기본=핵심 정보)
-    assert 'AI 키 없음' in run('출력(추출("어떤 긴 텍스트"))')
-
-
 def test_runtime_error_has_line():
     # 런타임 오류에 행 번호가 붙는다(2번째 줄에서 미정의 변수)
     try:
@@ -840,13 +792,6 @@ def test_clamp():
     assert run('출력(사이값(7.5, 0, 5))') == "5\n"      # 소수도
 
 
-def test_model_select():
-    # 기본 모델 조회
-    assert "gpt" in run('출력(모델())')
-    # 설정 후 조회(같은 프로그램 내 유지)
-    assert run('모델("anthropic/claude-3.5")\n출력(모델())') == "anthropic/claude-3.5\n"
-
-
 def test_repl_command():
     assert repl_command("출력(1)") is None          # 일반 코드는 명령 아님
     assert repl_command(":종료") == ("quit", None)
@@ -1065,7 +1010,6 @@ def test_flagship_pipeline_example():
 def test_all_examples_run():
     # 모든 examples/*.ㄱㄴㄷ 가 오류 없이 실행되는지(회귀 방지)
     import glob
-    os.environ.pop('OPENROUTER_API_KEY', None)   # ai.ㄱㄴㄷ → 안내 stub 경로
     exdir = os.path.join(ROOT, 'examples')
     # 웹.ㄱㄴㄷ·정적웹.ㄱㄴㄷ·한몸.ㄱㄴㄷ 는 서버(블로킹)로 계속 돌기 때문에 제외 — test_서버/test_정적서버/test_한몸_통합 이 따로 검증
     paths = [p for p in sorted(glob.glob(os.path.join(exdir, '*.ㄱㄴㄷ')))

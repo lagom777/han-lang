@@ -14,7 +14,6 @@ import os
 import math
 import random as _random
 import json as _json
-import urllib.request
 import unicodedata
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
@@ -922,96 +921,6 @@ def _거꾸로(interp, args):         # 거꾸로(목록|문자열) → 뒤집�
     return list(reversed(x))
 
 
-def _ai_call(messages, model):     # 공통 OpenRouter 호출 (질문·체계질문 공유)
-    key = os.environ.get('OPENROUTER_API_KEY')
-    if not key:                    # 키 없으면 안내 stub(오프라인에서도 안전)
-        last = messages[-1]['content'] if messages else ''
-        return '[AI 키 없음] OPENROUTER_API_KEY를 설정하면 실제 답을 받아요. (물음: ' + last[:30] + ')'
-    try:
-        req = urllib.request.Request(
-            'https://openrouter.ai/api/v1/chat/completions',
-            data=_json.dumps({'model': model, 'messages': messages}).encode('utf-8'),
-            headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
-        )
-        with urllib.request.urlopen(req, timeout=60) as r:
-            data = _json.loads(r.read().decode('utf-8'))
-        return data['choices'][0]['message']['content']
-    except Exception as e:
-        raise HanError('AI 호출 실패: ' + str(e))
-
-
-DEFAULT_AI_MODEL = 'openai/gpt-4o-mini'
-
-
-def _모델(interp, args):           # 모델([이름]) → 이름 주면 이후 질문 기본 모델 설정, 항상 현재 모델 반환
-    if args:
-        interp.ai_model = 문자열화(args[0])
-    return getattr(interp, 'ai_model', DEFAULT_AI_MODEL)
-
-
-def _질문(interp, args):           # AI에게 묻기 — 질문(프롬프트[, 모델]). OpenRouter 경유.
-    prompt = 문자열화(args[0]) if args else ''
-    model = args[1] if len(args) > 1 else getattr(interp, 'ai_model', DEFAULT_AI_MODEL)
-    return _ai_call([{'role': 'user', 'content': prompt}], model)
-
-
-def _체계질문(interp, args):       # 체계질문(시스템, 사용자[, 모델]) — 시스템 프롬프트로 AI 행동 제어
-    system = 문자열화(args[0]) if args else ''
-    user = 문자열화(args[1]) if len(args) > 1 else ''
-    model = args[2] if len(args) > 2 else getattr(interp, 'ai_model', DEFAULT_AI_MODEL)
-    return _ai_call([
-        {'role': 'system', 'content': system},
-        {'role': 'user', 'content': user},
-    ], model)
-
-
-def _분류(interp, args):           # 분류(텍스트, 보기목록[, 모델]) → 보기 중 하나로 분류(LLM). 감정·의도·카테고리
-    text = 문자열화(args[0]) if args else ''
-    choices = args[1] if len(args) > 1 else []
-    model = args[2] if len(args) > 2 else getattr(interp, 'ai_model', DEFAULT_AI_MODEL)
-    labels = ', '.join(문자열화(c) for c in choices)
-    system = '다음 텍스트를 주어진 보기 중 정확히 하나로 분류하고, 그 보기 라벨만 출력하세요.'
-    user = '텍스트: ' + text + '\n보기: ' + labels
-    return _ai_call([
-        {'role': 'system', 'content': system},
-        {'role': 'user', 'content': user},
-    ], model)
-
-
-def _요약(interp, args):           # 요약(텍스트[, 문장수][, 모델]) → LLM으로 N문장 요약. 대표 AI 작업.
-    text = 문자열화(args[0]) if args else ''
-    n = args[1] if len(args) > 1 else 3
-    model = args[2] if len(args) > 2 else getattr(interp, 'ai_model', DEFAULT_AI_MODEL)
-    system = '다음 텍스트를 핵심만 담아 ' + 문자열화(n) + '문장 이내로 간결히 요약하세요. 요약문만 출력하세요.'
-    return _ai_call([
-        {'role': 'system', 'content': system},
-        {'role': 'user', 'content': text},
-    ], model)
-
-
-def _번역(interp, args):           # 번역(텍스트, 목표언어[, 모델]) → LLM으로 번역. 대표 AI 작업.
-    text = 문자열화(args[0]) if args else ''
-    lang = 문자열화(args[1]) if len(args) > 1 else '영어'
-    model = args[2] if len(args) > 2 else getattr(interp, 'ai_model', DEFAULT_AI_MODEL)
-    system = '다음 텍스트를 ' + lang + '(으)로 자연스럽게 번역하세요. 번역문만 출력하세요.'
-    return _ai_call([
-        {'role': 'system', 'content': system},
-        {'role': 'user', 'content': text},
-    ], model)
-
-
-def _추출(interp, args):           # 추출(텍스트, 지시[, 모델]) → 텍스트에서 지시대로 정보만 뽑기(LLM). 구조화 대표 작업.
-    text = 문자열화(args[0]) if args else ''
-    instruction = 문자열화(args[1]) if len(args) > 1 else '핵심 정보'
-    model = args[2] if len(args) > 2 else getattr(interp, 'ai_model', DEFAULT_AI_MODEL)
-    system = '다음 텍스트에서 요청한 정보만 뽑아 값만 출력하세요. 설명·문장 없이 값만.'
-    user = '요청: ' + instruction + '\n텍스트: ' + text
-    return _ai_call([
-        {'role': 'system', 'content': system},
-        {'role': 'user', 'content': user},
-    ], model)
-
-
 def _대문자(interp, args):
     return args[0].upper()
 
@@ -1032,7 +941,7 @@ def _오른다듬기(interp, args):      # 오른쪽(뒤) 공백만 제거
     return args[0].rstrip()
 
 
-def _말줄임(interp, args):          # 말줄임(문자열, 최대길이) → 길면 잘라 "…" 붙임(UI 표시·프롬프트 트림)
+def _말줄임(interp, args):          # 말줄임(문자열, 최대길이) → 길면 잘라 "…" 붙임(UI 표시용)
     s = 문자열화(args[0])
     n = int(args[1]) if len(args) > 1 else 0
     return s if len(s) <= n else s[:max(0, n)] + "…"
@@ -1330,7 +1239,7 @@ def _키있나(interp, args):         # 키있나(사전, 키) → 키 존재 �
     return isinstance(args[0], dict) and args[1] in args[0]
 
 
-def _제이슨파싱(interp, args):      # JSON 문자열 → 값 (LLM 출력·API 응답)
+def _제이슨파싱(interp, args):      # JSON 문자열 → 값 (API 응답·설정 파일)
     return _json.loads(args[0])
 
 
@@ -1927,13 +1836,6 @@ BUILTINS = {
     '위치': _위치,
     '합치기': _합치기,
     '거꾸로': _거꾸로,
-    '모델': _모델,
-    '질문': _질문,
-    '체계질문': _체계질문,
-    '분류': _분류,
-    '요약': _요약,
-    '번역': _번역,
-    '추출': _추출,
     '대문자': _대문자,
     '소문자': _소문자,
     '다듬기': _다듬기,
