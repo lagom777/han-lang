@@ -206,7 +206,7 @@ C 의 `실행`/`질의` 는 명시적 SQL 부분집합이다 — `CREATE`/`DROP`
 - 사전 키 오타엔 비슷한 키 제안 / 없으면 키 목록 — 예: `키 없음: 최고점쑤 (혹시 '최고점수'?)`
 
 ## 예제 (`examples/`)
-**flagship(종합 — 판매 데이터 분석)** · **flagship_pipeline(실전 — 파일 읽기→분석→리포트 쓰기)** · **한몸(풀스택 방명록 — SQL·HTML 0줄)** · **방명록앱/(멀티파일 — 자료·화면·앱 관심사 분리)** · **가나다셸(한글 셸 — [가나다 OS](#가나다-os--한글-셸))** · **메모장(줄 단위 편집기)** · **계산기(사칙연산)** · hello · fib · fizzbuzz · list · dict · builtins · foreach · ai · string · control · lambda · math · input · use_module(+lib) · dict_helpers · compound · slice · error_handling · json · zip · sort_by · search · unique_count · merge · enumerate · default_params · destructure · range_step · raise · pad · random · 자료(디비 방명록)
+**flagship(종합 — 판매 데이터 분석)** · **flagship_pipeline(실전 — 파일 읽기→분석→리포트 쓰기)** · **한몸(풀스택 방명록 — SQL·HTML 0줄)** · **방명록앱/(멀티파일 — 자료·화면·앱 관심사 분리)** · **가나다셸(한글 셸 — [가나다 OS](#가나다-os--한글-셸))** · **메모장(줄 단위 편집기)** · **계산기(사칙연산)** · hello · fib · fizzbuzz · list · dict · builtins · foreach · string · control · lambda · math · input · use_module(+lib) · dict_helpers · compound · slice · error_handling · json · zip · sort_by · search · unique_count · merge · enumerate · default_params · destructure · range_step · raise · pad · random · 자료(디비 방명록)
 
 ## 한 몸 풀스택
 **프론트·백엔드·디비를 한 언어로 한 번에** — SQL도 HTML도 몰라도, 가나다 개념(사전·목록·함수)만으로 풀스택 앱을 만든다.
