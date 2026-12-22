@@ -26,7 +26,7 @@ while [ -f "$dir/$((n + 1)).이름" ]; do
 		c=$?
 	else
 		./산출/첫묶기 "$b.ㄱㄴㄷ" "$b.ㄱㅂ" >"$b.결과" 2>&1 && ./낳기 "$b.ㄱㅂ" "$b.실행" >"$b.결과" 2>&1 &&
-			chmod +x "$b.실행" && timeout 10 "$b.실행" >"$b.결과" 2>&1
+			chmod +x "$b.실행" && timeout 10 "$b.실행" >"$b.결과" 2>&1 </dev/null
 		c=$?
 	fi
 	if [ $c -ne 1 ] || ! cmp -s "$b.기대" "$b.결과"; then
