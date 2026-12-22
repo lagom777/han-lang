@@ -23,7 +23,7 @@
 통과표 = 환경변수("GANADA_GOLDEN_OK", 작업 + "/통과표")
 
 # 케이스마다 환경을 고정한다 — 골든생성.py 의 FIXED_ENV/UNSET_ENV 와 같은 값이어야 한다
-지울것 = "OPENROUTER_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY"
+지울것 = "ANTHROPIC_API_KEY OPENAI_API_KEY"
 고정환경 = "HOME='/ganada-golden-home' TZ=UTC HAN_TEST_VAR='값123'"
 
 

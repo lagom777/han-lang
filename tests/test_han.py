@@ -6,6 +6,9 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+# 개발하는 컴퓨터에 진짜 AI 키가 설정돼 있어도 테스트는 부르지 않는다(돈이 들고 답이 매번 다르다)
+for _키 in ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY'):
+    os.environ.pop(_키, None)
 os.chdir(ROOT)  # 상대경로 가져오기("examples/..") 가 cwd와 무관하게 동작하도록
 from 가나다 import 실행소스, Interp, repl_eval, needs_more, repl_command, _웹서버만들기, HanError  # noqa: E402
 
@@ -250,13 +253,12 @@ def test_range_for_still_works():
 
 def test_ai_질문_stub_without_key():
     # 키 없을 때: 실제 호출 대신 안내 stub 반환(오프라인 안전·크래시 X)
-    os.environ.pop('OPENROUTER_API_KEY', None)
     out = run('출력(질문("안녕"))')
     assert 'AI 키 없음' in out
 
 
 def test_ai_호출_모의서버():
-    # 키가 있으면 GANADA_AI_URL(기본 OpenRouter)로 보내고, 오류는 서버가 준 문구까지 담아 시도/잡기로 잡힌다.
+    # 키가 있으면 그 회사 서버를 바로 부른다(중간 업체 없음). 오류는 서버가 준 문구까지 담아 시도/잡기로 잡힌다.
     # 두 구현 비교는 ganada-c/tools/conform.py ai — 여기서는 참조 구현이 보내는 것 자체를 못박는다.
     import http.server
     import json
@@ -266,9 +268,14 @@ def test_ai_호출_모의서버():
     class H(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             요청 = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            받음.append((self.headers['Authorization'], 요청))
+            받음.append((self.path, self.headers['x-api-key'], self.headers['anthropic-version'], self.headers['Authorization'], 요청))
             막힘 = 요청['messages'][-1]['content'] == '막힘'
-            답 = {'error': {'message': '키가 틀렸다'}} if 막힘 else {'choices': [{'message': {'content': '답!'}}]}
+            if 막힘:
+                답 = {'type': 'error', 'error': {'type': 'authentication_error', 'message': '키가 틀렸다'}}
+            elif self.path == '/v1/messages':
+                답 = {'stop_reason': 'end_turn', 'content': [{'type': 'thinking', 'thinking': '흠'}, {'type': 'text', 'text': '클로드 답'}]}
+            else:
+                답 = {'choices': [{'finish_reason': 'stop', 'message': {'content': '지피티 답'}}]}
             본문 = json.dumps(답).encode('utf-8')
             self.send_response(401 if 막힘 else 200)
             self.send_header('Content-Length', str(len(본문)))
@@ -280,17 +287,30 @@ def test_ai_호출_모의서버():
 
     서버 = http.server.HTTPServer(('127.0.0.1', 0), H)
     threading.Thread(target=서버.serve_forever, daemon=True).start()
-    새환경 = {'OPENROUTER_API_KEY': ' sk-시험\n'.replace('시험', 'test'), 'no_proxy': '127.0.0.1',
-              'GANADA_AI_URL': 'http://127.0.0.1:%d/v1' % 서버.server_address[1]}
-    옛환경 = {k: os.environ.get(k) for k in 새환경}
-    os.environ.update(새환경)
+    뿌리 = 'http://127.0.0.1:%d' % 서버.server_address[1]
+    이름들 = ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_BASE_URL', 'OPENAI_BASE_URL', 'no_proxy')
+    옛환경 = {k: os.environ.get(k) for k in 이름들}
+    os.environ.update(ANTHROPIC_API_KEY=' sk-ant\n', OPENAI_API_KEY='sk-oai', ANTHROPIC_BASE_URL=뿌리 + '/',
+                      OPENAI_BASE_URL=뿌리 + '/v1', no_proxy='127.0.0.1')
     try:
-        src = '출력(질문("안녕"))\n출력(추출("글", "값", "다른/모델"))\n시도 { 질문("막힘") } 잡기(오류) { 출력(오류) }'
-        assert run(src) == '답!\n답!\nAI 호출 실패: HTTP 401 — 키가 틀렸다\n'
-        assert 받음[0] == ('Bearer sk-test', {'model': 'openai/gpt-4o-mini', 'messages': [{'role': 'user', 'content': '안녕'}]})
-        assert 받음[1][1]['model'] == '다른/모델'
-        assert [m['role'] for m in 받음[1][1]['messages']] == ['system', 'user']
-        assert 받음[1][1]['messages'][1]['content'] == '요청: 값\n텍스트: 글'
+        src = ('출력(질문("안녕"))\n출력(추출("글", "값", "gpt-다른"), 추출("글", "값", "claude-다른"))\n'
+               '시도 { 질문("막힘") } 잡기(오류) { 출력(오류) }')
+        assert run(src) == '클로드 답\n지피티 답 클로드 답\nAI 호출 실패: HTTP 401 — 키가 틀렸다\n'
+        assert 받음[0] == ('/v1/messages', 'sk-ant', '2026-10-21', None, {
+            'model': 'claude-opus-5-6', 'max_tokens': 16000, 'messages': [{'role': 'user', 'content': '안녕'}]})
+        길, 클로드키, 판, 지피티키, 요청 = 받음[1]
+        assert (길, 클로드키, 판, 지피티키) == ('/v1/chat/completions', None, None, 'Bearer sk-oai')
+        assert 요청['model'] == 'gpt-다른' and [m['role'] for m in 요청['messages']] == ['system', 'user']
+        assert 요청['messages'][1]['content'] == '요청: 값\n텍스트: 글' and set(요청) == {'model', 'messages'}
+        assert 받음[2][4]['system'] == 요청['messages'][0]['content'] and 받음[2][4]['model'] == 'claude-다른'
+        # 키가 하나뿐이면 그 회사로 간다
+        del os.environ['ANTHROPIC_API_KEY']
+        src = '출력(모델(), 질문("안녕"))'
+        assert run(src) == 'gpt-6-luna 지피티 답\n' and 받음[-1][0] == '/v1/chat/completions'
+        # 이름으로 정한 회사의 키가 없으면 그 키를 알려 준다(다른 회사로 새지 않는다)
+        센 = len(받음)
+        src = '출력(질문("안녕", "claude-다른"))'
+        assert run(src).startswith('[AI 키 없음] ANTHROPIC_API_KEY를 설정하면') and len(받음) == 센
     finally:
         for k, v in 옛환경.items():
             if v is None:
@@ -303,21 +323,18 @@ def test_ai_호출_모의서버():
 
 def test_ai_체계질문_stub_without_key():
     # 시스템+사용자 프롬프트. 키 없으면 마지막(사용자) 메시지를 echo하는 stub
-    os.environ.pop('OPENROUTER_API_KEY', None)
     out = run('출력(체계질문("너는 시인이다", "바다를 한 줄로"))')
     assert 'AI 키 없음' in out and '바다를' in out
 
 
 def test_ai_분류_stub_without_key():
     # 분류: 텍스트+보기를 사용자 프롬프트로 구성해 LLM 호출(키 없으면 stub, 보기 라벨 포함)
-    os.environ.pop('OPENROUTER_API_KEY', None)
     out = run('출력(분류("이 영화 최고!", ["긍정", "부정"]))')
     assert 'AI 키 없음' in out and '긍정' in out  # 보기가 프롬프트에 반영됨
 
 
 def test_ai_요약_stub_without_key():
     # 요약: 텍스트를 사용자 프롬프트로 LLM 호출(키 없으면 stub, 입력 텍스트 반영)
-    os.environ.pop('OPENROUTER_API_KEY', None)
     out = run('출력(요약("오늘 회의에서 신제품 출시 일정을 정했다.", 2))')
     assert 'AI 키 없음' in out and '오늘' in out  # 텍스트가 프롬프트에 반영됨
     # 문장수 인자 없이도 동작(기본값)
@@ -326,7 +343,6 @@ def test_ai_요약_stub_without_key():
 
 def test_ai_번역_stub_without_key():
     # 번역: 텍스트를 사용자 프롬프트로 LLM 호출(키 없으면 stub, 입력 텍스트 반영)
-    os.environ.pop('OPENROUTER_API_KEY', None)
     out = run('출력(번역("안녕하세요", "영어"))')
     assert 'AI 키 없음' in out and '안녕하세요' in out  # 텍스트가 프롬프트에 반영됨
     # 목표 언어 인자 없이도 동작(기본=영어)
@@ -335,7 +351,6 @@ def test_ai_번역_stub_without_key():
 
 def test_ai_추출_stub_without_key():
     # 추출: 텍스트+지시를 사용자 프롬프트로 LLM 호출(키 없으면 stub, 지시 반영)
-    os.environ.pop('OPENROUTER_API_KEY', None)
     out = run('출력(추출("연락처: 010-1234-5678 입니다", "전화번호"))')
     assert 'AI 키 없음' in out and '전화번호' in out  # 지시가 프롬프트에 반영됨
     # 지시 인자 없이도 동작(기본=핵심 정보)
@@ -888,9 +903,9 @@ def test_clamp():
 
 def test_model_select():
     # 기본 모델 조회
-    assert "gpt" in run('출력(모델())')
-    # 설정 후 조회(같은 프로그램 내 유지)
-    assert run('모델("anthropic/claude-3.5")\n출력(모델())') == "anthropic/claude-3.5\n"
+    assert run('출력(모델())') == "claude-opus-5-6\n"
+    # 설정 후 조회(같은 프로그램 내 유지). 빈 이름이나 없음을 주면 기본으로 돌아간다
+    assert run('모델("gpt-6-luna")\n출력(모델())\n모델("")\n출력(모델())') == "gpt-6-luna\nclaude-opus-5-6\n"
 
 
 def test_repl_command():
@@ -1111,7 +1126,6 @@ def test_flagship_pipeline_example():
 def test_all_examples_run():
     # 모든 examples/*.ㄱㄴㄷ 가 오류 없이 실행되는지(회귀 방지)
     import glob
-    os.environ.pop('OPENROUTER_API_KEY', None)   # ai.ㄱㄴㄷ → 안내 stub 경로
     exdir = os.path.join(ROOT, 'examples')
     # 웹.ㄱㄴㄷ·정적웹.ㄱㄴㄷ·한몸.ㄱㄴㄷ 는 서버(블로킹)로 계속 돌기 때문에 제외 — test_서버/test_정적서버/test_한몸_통합 이 따로 검증
     paths = [p for p in sorted(glob.glob(os.path.join(exdir, '*.ㄱㄴㄷ')))

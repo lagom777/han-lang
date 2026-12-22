@@ -40,7 +40,7 @@ NONDETERMINISTIC = {'random.ㄱㄴㄷ'}
 
 # 모든 케이스를 이 환경으로 고정한다(러너도 같은 값을 쓴다 — README 참고).
 FIXED_ENV = {'HAN_TEST_VAR': '값123', 'HOME': '/ganada-golden-home', 'TZ': 'UTC'}
-UNSET_ENV = ['OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY']
+UNSET_ENV = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY']
 
 
 def 환경():

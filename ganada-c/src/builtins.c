@@ -1941,19 +1941,6 @@ static Value pad_common(Interp *it, Value *args, int n, int mode, const char *fn
     return v_str(gb_done(&b));
 }
 
-static Value b_model(Interp *it, Value *args, int n) {
-    if (n > 0) it->ai_model = v_stringify(args[0]);
-    return v_str(it->ai_model);
-}
-
-static Str *ai_stub(Str *content) {
-    Str *cut = str_sub_cp(content, 0, 30);
-    size_t need = strlen(STR_AI_NO_KEY) + cut->len + 8;
-    char *buf = malloc(need);
-    snprintf(buf, need, STR_AI_NO_KEY, cut->data);
-    return str_own(buf, strlen(buf));
-}
-
 /* ---------------------------------------------------------------- module */
 static char *mod_path_join(const char *base, const char *path) {
     size_t need = strlen(base) + strlen(path) + 2;
@@ -2351,20 +2338,26 @@ static void pipe_read(int fd, GB *b) {
     }
 }
 
-static void curl_post(const char *url, const char *key, const char *body, size_t blen, CurlRes *r) {
+/* curl 설정 한 줄: 이름 = "앞글값". 값(주소·키)은 부르는 쪽이 보이는 ASCII 만 남겼다 —
+ * 따옴표 안에서 특별한 것은 " 와 \ 뿐이다 */
+static void conf_line(GB *b, const char *name, const char *pre, const char *val) {
+    gb_cz(b, name); gb_cz(b, " = \""); gb_cz(b, pre);
+    for (const char *p = val; *p; p++) {
+        if (*p == '"' || *p == '\\') gb_ch(b, '\\');
+        gb_ch(b, *p);
+    }
+    gb_cz(b, "\"\n");
+}
+
+/* auth: 키 앞에 붙는 머리글("x-api-key: " 등) · extra: 더 보낼 머리글(없으면 NULL) */
+static void curl_post(const char *url, const char *auth, const char *key, const char *extra,
+                      const char *body, size_t blen, CurlRes *r) {
     gb_init(&r->out); gb_init(&r->err);
     r->code = -1;
-    /* url·key 는 부르는 쪽이 보이는 ASCII 만 남겼다 — 설정 파일의 따옴표 안에서 특별한 것은 " 와 \ 뿐 */
     GB conf; gb_init(&conf);
-    const char *pair[2][2] = { { "url = \"", url }, { "header = \"Authorization: Bearer ", key } };
-    for (int i = 0; i < 2; i++) {
-        gb_cz(&conf, pair[i][0]);
-        for (const char *p = pair[i][1]; *p; p++) {
-            if (*p == '"' || *p == '\\') gb_ch(&conf, '\\');
-            gb_ch(&conf, *p);
-        }
-        gb_cz(&conf, "\"\n");
-    }
+    conf_line(&conf, "url", "", url);
+    conf_line(&conf, "header", auth, key);
+    if (extra) conf_line(&conf, "header", "", extra);
     int fds[4][2];                                      /* 0 본문 · 1 응답 · 2 오류 · 3 설정 */
     int made = 0;
     while (made < 4 && pipe(fds[made]) == 0) made++;
@@ -2383,9 +2376,10 @@ static void curl_post(const char *url, const char *key, const char *body, size_t
         signal(SIGPIPE, SIG_DFL);
         if (dup2(fds[0][0], 0) < 0 || dup2(fds[1][1], 1) < 0 || dup2(fds[2][1], 2) < 0 || dup2(fds[3][0], 3) < 0) _exit(126);
         for (int i = 4; i < 256; i++) close(i);     /* 서버의 듣는 소켓·열린 파일을 curl 이 붙들지 않게 */
-        /* -q: 사용자의 .curlrc 를 안 읽는다 · speed: 60초 동안 한 바이트도 안 오면 끝낸다(참조 구현의 시간 제한) */
+        /* -q: 사용자의 .curlrc 를 안 읽는다 · speed: 10분 동안 한 바이트도 안 오면 끝낸다 — 긴 답은 다 쓸
+         * 때까지 아무것도 안 오므로 짧게 잡으면 멀쩡한 답을 끊는다(공식 SDK 도 10분) */
         execlp("curl", "curl", "-q", "-K", "/dev/fd/3", "-g", "-sS", "--proto", "=http,https",
-               "--connect-timeout", "60", "--speed-limit", "1", "--speed-time", "60",
+               "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "600",
                "-H", "Content-Type: application/json", "-H", "Expect:",
                "--data-binary", "@-", "-w", "\n%{http_code}", (char *)NULL);
         _exit(127);
@@ -2446,25 +2440,100 @@ static int visible_ascii(const char *s) {
     return 1;
 }
 
-/* system 이 NULL 이면 사용자 물음만 보낸다. model 은 넘겨받은 값(없으면 기본 모델) */
-static Value ai_call(Interp *it, Str *system, Str *user, Value *model, const char *fn) {
-    char *key = env_trim("OPENROUTER_API_KEY");
-    if (!key) return v_str(ai_stub(user));      /* 키 없으면 안내 stub(오프라인에서도 안전) */
-    char *url = env_trim("GANADA_AI_URL");      /* 같은 형식의 다른 서버로 보낼 때 */
-    if (!url) url = strdup(STR_AI_URL);
-    const char *bad = !visible_ascii(key) ? STR_AI_BAD_KEY
-        : (strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) || !visible_ascii(url) ? STR_AI_BAD_URL : NULL;
-    if (bad) { free(key); free(url); g_error(it, ERR_AI, bad); }
+/* AI 회사마다 다른 것 — 중간 업체를 거치지 않고 그 회사 서버를 바로 부른다(참조 구현의 _AI회사들 과 같은 값).
+ * url_env 는 회사들의 공식 SDK 가 쓰는 이름과 뜻 그대로다: 같은 형식의 다른 서버로 보낼 때 쓴다(키도 그리 간다). */
+enum { AI_ANTHROPIC, AI_OPENAI, AI_COUNT };
+static const struct { const char *key_env, *url_env, *base, *path, *model; } AI_CO[AI_COUNT] = {
+    { "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "https://api.anthropic.com", "/v1/messages", "claude-opus-5-6" },
+    { "OPENAI_API_KEY", "OPENAI_BASE_URL", "https://api.openai.com/v1", "/chat/completions", "gpt-6-luna" },
+};
+#define AI_DEFAULT AI_ANTHROPIC         /* 모델을 안 정했고 키가 둘 다 있거나 둘 다 없을 때 */
+#define AI_MAX_TOKENS "16000"           /* Anthropic 은 답 길이의 상한을 꼭 보내야 한다 */
 
+/* 모델 이름 → 회사. 이름을 안 정했으면(NULL) 키가 있는 회사 */
+static int ai_company(Str *model) {
+    if (model) return strncmp(model->data, "claude", 6) ? AI_OPENAI : AI_ANTHROPIC;
+    for (int k = 0; k < AI_COUNT; k++) {
+        int c = (AI_DEFAULT + k) % AI_COUNT;
+        char *key = env_trim(AI_CO[c].key_env);
+        if (key) { free(key); return c; }
+    }
+    return AI_DEFAULT;
+}
+
+/* 없음·빈 문자열은 '안 정함'(NULL) */
+static Str *model_name(Value v) {
+    if (v.tag == VT_NIL || (v.tag == VT_STR && !v.as.s->len)) return NULL;
+    return v_stringify(v);
+}
+
+static Value b_model(Interp *it, Value *args, int n) {
+    if (n > 0) it->ai_model = model_name(args[0]);
+    return v_str(it->ai_model ? it->ai_model : str_from(AI_CO[ai_company(NULL)].model));
+}
+
+/* 키가 없을 때의 안내문. keys: 있어야 하는 환경변수 이름 */
+static Str *ai_stub(Str *content, const char *keys) {
+    Str *cut = str_sub_cp(content, 0, 30);
+    size_t need = strlen(STR_AI_NO_KEY) + strlen(keys) + cut->len + 8;
+    char *buf = xmalloc(need);
+    snprintf(buf, need, STR_AI_NO_KEY, keys, cut->data);
+    return str_own(buf, strlen(buf));
+}
+
+static Value list_first(Value l) { return l.tag == VT_LIST && l.as.l->n ? l.as.l->items[0] : v_nil(); }
+
+static int str_is(Value v, const char *s) { return v.tag == VT_STR && !strcmp(v.as.s->data, s); }
+
+/* "앞글 — 뒷글" 꼴의 AI 오류를 던진다 */
+static void ai_fail(Interp *it, const char *a, const char *sep, const char *b, const char *end) __attribute__((noreturn));
+static void ai_fail(Interp *it, const char *a, const char *sep, const char *b, const char *end) {
+    GB m; gb_init(&m);
+    gb_cz(&m, a);
+    if (b) { gb_cz(&m, sep); gb_cz(&m, b); gb_cz(&m, end); }
+    g_error(it, ERR_AI, gb_done(&m)->data);
+}
+
+/* system 이 NULL 이면 사용자 물음만 보낸다. model 은 넘겨받은 값(NULL·없음이면 모델() 로 정한 것, 그것도 없으면 기본) */
+static Value ai_call(Interp *it, Str *system, Str *user, Value *model) {
+    Str *name = model ? model_name(*model) : NULL;
+    if (!name) name = it->ai_model;
+    int co = ai_company(name), claude = co == AI_ANTHROPIC;
+    char note[128];
+    char *key = env_trim(AI_CO[co].key_env);
+    if (!key) {                                 /* 키 없으면 안내 stub(오프라인에서도 안전) */
+        if (name) snprintf(note, sizeof note, "%s", AI_CO[co].key_env);
+        else snprintf(note, sizeof note, "%s%s%s", AI_CO[0].key_env, STR_AI_OR, AI_CO[1].key_env);
+        return v_str(ai_stub(user, note));
+    }
+    char *base = env_trim(AI_CO[co].url_env);
+    const char *from = base ? base : AI_CO[co].base;
+    size_t bl = strlen(from), pl = strlen(AI_CO[co].path);
+    while (bl && from[bl - 1] == '/') bl--;
+    char *url = xmalloc(bl + pl + 1);
+    memcpy(url, from, bl); memcpy(url + bl, AI_CO[co].path, pl + 1);
+    free(base);
+    int badkey = !visible_ascii(key);
+    if (badkey || (strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) || !visible_ascii(url)) {
+        free(key); free(url);
+        snprintf(note, sizeof note, badkey ? FMT_AI_BAD_KEY : FMT_AI_BAD_URL, badkey ? AI_CO[co].key_env : AI_CO[co].url_env);
+        g_error(it, ERR_AI, note);
+    }
+
+    int sys = system && system->len;
     GB b; gb_init(&b);
-    gb_cz(&b, "{\"model\": ");
-    json_val(&b, model ? *model : v_str(it->ai_model), -1, 0, fn);
+    gb_cz(&b, "{\"model\": "); json_str(&b, name ? name : str_from(AI_CO[co].model));
+    if (claude) {
+        gb_cz(&b, ", \"max_tokens\": " AI_MAX_TOKENS);
+        if (sys) { gb_cz(&b, ", \"system\": "); json_str(&b, system); }
+    }
     gb_cz(&b, ", \"messages\": [");
-    if (system) { gb_cz(&b, "{\"role\": \"system\", \"content\": "); json_str(&b, system); gb_cz(&b, "}, "); }
+    if (!claude && sys) { gb_cz(&b, "{\"role\": \"system\", \"content\": "); json_str(&b, system); gb_cz(&b, "}, "); }
     gb_cz(&b, "{\"role\": \"user\", \"content\": "); json_str(&b, user); gb_cz(&b, "}]}");
 
     CurlRes r;
-    curl_post(url, key, b.p, b.n, &r);
+    curl_post(url, claude ? "x-api-key: " : "Authorization: Bearer ", key,
+              claude ? "anthropic-version: 2026-10-21" : NULL, b.p, b.n, &r);
     free(b.p); free(key); free(url);
     /* 아래는 전부 GC 문자열로 옮긴 뒤 던진다 — 오류로 빠져나가도 새지 않게 */
     Str *out = gb_done(&r.out), *err = gb_done(&r.err);
@@ -2479,24 +2548,38 @@ static Value ai_call(Interp *it, Str *system, Str *user, Value *model, const cha
     int status = nl ? atoi(nl + 1) : 0;
     if (nl) *nl = 0;
     Value data = json_try(it, out->data);
-    Value e = dict_at(data, "error");
+    Value e = dict_at(data, "error");           /* {"error": {"message": …}} 또는 {"error": "…"} */
     if (e.tag == VT_DICT) e = dict_at(e, "message");
     const char *msg = e.tag == VT_STR && e.as.s->len ? e.as.s->data : NULL;
     if (status < 200 || status >= 300) {
-        GB m; gb_init(&m);
-        char num[32];
-        snprintf(num, sizeof num, "HTTP %d", status);
-        gb_cz(&m, num);
-        if (msg) { gb_cz(&m, " \xE2\x80\x94 "); gb_cz(&m, msg); }
-        g_error(it, ERR_AI, gb_done(&m)->data);
+        snprintf(note, sizeof note, "HTTP %d", status);
+        ai_fail(it, note, " \xE2\x80\x94 ", msg, "");
     }
     if (msg) g_error(it, ERR_AI, msg);          /* 200 으로 오는 오류도 있다 */
-    Value ch = dict_at(data, "choices");
-    if (ch.tag == VT_LIST && ch.as.l->n) {
-        Value m = dict_at(ch.as.l->items[0], "message"), ans;
-        if (m.tag == VT_DICT && dict_get(m.as.d, v_str(str_from("content")), &ans)) return ans;
+
+    Value ans = v_nil(), why;
+    if (claude) {                               /* content 는 조각들의 목록 — 생각(thinking) 조각은 빼고 글만 잇는다 */
+        Value parts = dict_at(data, "content");
+        why = dict_at(data, "stop_reason");
+        if (parts.tag == VT_LIST) {
+            GB t; gb_init(&t);
+            for (long i = 0; i < parts.as.l->n; i++) {
+                Value p = parts.as.l->items[i], text = dict_at(p, "text");
+                if (str_is(dict_at(p, "type"), "text") && text.tag == VT_STR) gb_str(&t, text.as.s);
+            }
+            ans = v_str(gb_done(&t));
+        }
+    } else {
+        Value first = list_first(dict_at(data, "choices"));
+        ans = dict_at(dict_at(first, "message"), "content");
+        why = dict_at(first, "finish_reason");
     }
-    g_error(it, ERR_AI, STR_AI_NO_ANSWER);
+    if (str_is(why, "refusal")) g_error(it, ERR_AI, STR_AI_REFUSED);
+    /* 빈 답은 제대로 끝났을 때만 답이다(뽑을 값이 없는 추출 등) — 길이 한도에 걸려 빈 것은 오류 */
+    int fine = why.tag == VT_NIL || str_is(why, "end_turn") || str_is(why, "stop") || str_is(why, "stop_sequence");
+    if (ans.tag != VT_STR || (!ans.as.s->len && !fine))
+        ai_fail(it, STR_AI_NO_ANSWER, " (", why.tag == VT_STR && why.as.s->len ? why.as.s->data : NULL, ")");
+    return ans;
 }
 
 static Str *arg_text(Value *args, int n, int i, const char *def) {
@@ -2504,12 +2587,12 @@ static Str *arg_text(Value *args, int n, int i, const char *def) {
 }
 
 static Value b_ai_q(Interp *it, Value *args, int n) {
-    return ai_call(it, NULL, arg_text(args, n, 0, ""), n > 1 ? &args[1] : NULL, BUILTIN_NAMES[B_JILMUN]);
+    return ai_call(it, NULL, arg_text(args, n, 0, ""), n > 1 ? &args[1] : NULL);
 }
 
 static Value b_ai_sq(Interp *it, Value *args, int n) {
     Str *sys = arg_text(args, n, 0, ""), *user = arg_text(args, n, 1, "");
-    return ai_call(it, sys, user, n > 2 ? &args[2] : NULL, BUILTIN_NAMES[B_CHEGYEJILMUN]);
+    return ai_call(it, sys, user, n > 2 ? &args[2] : NULL);
 }
 
 static Value b_ai_classify(Interp *it, Value *args, int n) {
@@ -2524,19 +2607,19 @@ static Value b_ai_classify(Interp *it, Value *args, int n) {
         gb_str(&user, v_stringify(choices->items[i]));
     }
     gc_keep_alive(choices);
-    return ai_call(it, str_from(STR_AI_SYS_CLASSIFY), gb_done(&user), n > 2 ? &args[2] : NULL, fn);
+    return ai_call(it, str_from(STR_AI_SYS_CLASSIFY), gb_done(&user), n > 2 ? &args[2] : NULL);
 }
 
 static Value b_ai_summary(Interp *it, Value *args, int n) {
     Str *text = arg_text(args, n, 0, "");
     Str *sys = str_concat3(str_from(STR_AI_SYS_SUM_A), arg_text(args, n, 1, "3"), str_from(STR_AI_SYS_SUM_B));
-    return ai_call(it, sys, text, n > 2 ? &args[2] : NULL, BUILTIN_NAMES[B_YOYAG]);
+    return ai_call(it, sys, text, n > 2 ? &args[2] : NULL);
 }
 
 static Value b_ai_translate(Interp *it, Value *args, int n) {
     Str *text = arg_text(args, n, 0, "");
     Str *sys = str_concat3(str_from(STR_AI_SYS_TR_A), arg_text(args, n, 1, STR_AI_DEF_LANG), str_from(STR_AI_SYS_TR_B));
-    return ai_call(it, sys, text, n > 2 ? &args[2] : NULL, BUILTIN_NAMES[B_BEONYEOG]);
+    return ai_call(it, sys, text, n > 2 ? &args[2] : NULL);
 }
 
 static Value b_ai_extract(Interp *it, Value *args, int n) {
@@ -2545,7 +2628,7 @@ static Value b_ai_extract(Interp *it, Value *args, int n) {
     GB user; gb_init(&user);
     gb_cz(&user, STR_YOCHEONG); gb_str(&user, instr);
     gb_ch(&user, '\n'); gb_cz(&user, STR_TEKST); gb_str(&user, text);
-    return ai_call(it, str_from(STR_AI_SYS_EXTRACT), gb_done(&user), n > 2 ? &args[2] : NULL, BUILTIN_NAMES[B_CHUCHUL]);
+    return ai_call(it, str_from(STR_AI_SYS_EXTRACT), gb_done(&user), n > 2 ? &args[2] : NULL);
 }
 
 /* ---------------------------------------------------------------- html */
