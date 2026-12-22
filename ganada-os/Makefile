@@ -36,9 +36,9 @@ endif
 $(뼈물체): 시드/뼈.s 시드/터.s | 디렉
 	$(조립) --64 -o $@ 시드/뼈.s
 
-# 0x4000b0 = 터.s 의 BONES_VA (ELF 머리 바로 뒤)
+# 0x400078 = 터.s 의 BONES_VA (ELF 머리 바로 뒤)
 $(뼈빈): $(뼈물체)
-	$(연결) -Ttext=0x4000b0 --oformat=binary -e _start -o $@ $(뼈물체)
+	$(연결) -Ttext=0x400078 --oformat=binary -e _start -o $@ $(뼈물체)
 
 $(낳기물체): 시드/낳기.s 시드/터.s $(뼈빈)
 	$(조립) --64 -o $@ 시드/낳기.s

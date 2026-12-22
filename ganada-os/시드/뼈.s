@@ -1,9 +1,10 @@
 # 가나다 뼈 — 모든 낳은 ELF 안에 들어가는 손.
-# 숫자 명령이 기계어가 된 뒤, 이 손이 출력·집·파일을 연다. 멈춘 까닭도 이 손이 알린다.
+# 숫자 명령이 기계어가 된 뒤, 이 손이 출력·집·파일·글을 연다. 멈춘 까닭도 이 손이 알린다.
 # C 없음. 시스템호출만.
 #
 # 낳은 기계어가 쥐고 있는 칸: r15=값 더미 r13=값 수 rbx=이름 칸 rbp=막 r10=다음 막 r9=얇은 인자.
-# 여기 손들은 그 여섯을 건드리지 않는다.
+# 여기 손들은 그 여섯을 건드리지 않는다. 나머지는 마음대로 쓴다.
+# 손은 인자를 rdi rsi rdx 로 받고 rax 로 돌려준다.
 
         .intel_syntax noprefix
         .include "시드/터.s"
@@ -13,18 +14,57 @@
 표:                                     # 차례는 터.s 의 표_* 와 같다
         .quad 출력수
         .quad 조용히끝
-        .quad 열만들기손
-        .quad 인수열기손
-        .quad 인수만들기손
+        .quad 열만들기
+        .quad 인수열기
+        .quad 인수만들기
 시작곳: .quad 0
 줄표곳: .quad 0                         # (기계어 주소 u32, 원문 줄 u32) 가 주소 차례로
 줄표끝: .quad 0
 
+# 숫자열의 43 이 번호로 부르는 손들. 차례를 바꾸면 바이트/형식.md 와 첫묶기도 함께 바꾼다
+        .macro 손 이름, 인자, 값
+        .quad \이름 + (\인자 << 56) + (\값 << 60)
+        .endm
+손표:   .quad 0
+        손 글출력,     1, 0             # 1
+        손 글글,       2, 1             # 2  글 + 글
+        손 글수,       2, 1             # 3  글 + 수
+        손 수글,       2, 1             # 4  수 + 글
+        손 글같다,     2, 1             # 5
+        손 글작다,     2, 1             # 6
+        손 글크다,     2, 1             # 7
+        손 글참,       1, 1             # 8
+        손 글길이,     1, 1             # 9
+        손 글읽기,     2, 1             # 10
+        손 글자르기,   3, 1             # 11
+        손 글찾기,     2, 1             # 12
+        손 글로,       1, 1             # 13
+        손 수로,       1, 1             # 14
+        손 수인가,     1, 1             # 15
+        손 글자값,     1, 1             # 16
+        손 값글자,     1, 1             # 17
+        손 입력,       1, 1             # 18
+        손 다읽기,     1, 1             # 19
+        손 글쓰기,     2, 0             # 20
+        손 글열기,     1, 1             # 21
+        손 글만들기,   1, 1             # 22
+        손 채운수열,   2, 1             # 23
+        손 채운글열,   2, 1             # 24
+        손 바이트열,   1, 1             # 25
+        손 바이트길이, 1, 1             # 26
+        손 한글자,     2, 1             # 27
+
 _start:
+        # 빈 칸을 얻는다. 건드린 쪽만 실제로 쓴다
+        mov edi, DATA
+        mov esi, DATASZ
+        call 터얻기
+        js 못얻음
         mov rax, [rsp]
         mov [ARGC], rax
         lea rax, [rsp + 8]
         mov [ARGV], rax
+        mov [처음더미], rsp
 
         # 울타리: 값 더미가 넘치면 이웃 칸을 덮지 않고 여기서 멈춘다
         mov edi, GUARD0
@@ -60,14 +100,45 @@ _start:
         syscall
         ret
 
+# rdi = 자리, rsi = 크기 → 못 얻으면 음수(js). r8·r9·r10 을 버린다
+터얻기:
+        mov edx, 3                      # 읽기 | 쓰기
+        mov r10d, 0x4032                # PRIVATE | FIXED | ANONYMOUS | NORESERVE
+        mov r8, -1
+        xor r9d, r9d
+        mov eax, 9                      # mmap
+        syscall
+        test rax, rax
+        ret
+
+못얻음:
+        lea rsi, [rip + 말못얻음 + 1]
+        movzx edx, byte ptr [rip + 말못얻음]
+        mov edi, 2
+        mov eax, 1
+        syscall
+        jmp 조용히끝
+
         .balign 8
 신호더미:                               # stack_t
         .quad SIGSTK, 0, SIGSTKSZ
 신호손:                                 # SA_SIGINFO | SA_RESTORER | SA_ONSTACK
         .quad 함정, 0x0C000004, 함정, 0
+빈글:   .quad 0                         # 길이가 0 인 글이자 열
+        .byte 10
+        .balign 8
+
+# 손 안에서 오류가 나면 부른 기계어의 줄을 말해야 한다
+        .macro 손머리
+        mov r11, [rsp]
+        mov [부른곳], r11
+        .endm
+
+# ======== 수 ========
 
 # rax 를 십진수로 찍고 줄을 바꾼다
 출력수:
+        손머리
         mov edi, NUMBUF + 32
         mov byte ptr [rdi], 10
         call 수적기
@@ -78,10 +149,8 @@ _start:
         mov eax, 1
         syscall
         test rax, rax
-        js 1f
+        js 쓰기오류
         ret
-1:      mov edi, 까닭_쓰기
-        jmp 손오류
 
 # rax(부호 있음) 의 십진 글자를 rdi 바로 앞에 거꾸로 적는다. rdi = 첫 글자
 수적기:
@@ -103,31 +172,914 @@ _start:
         mov byte ptr [rdi], '-'
 3:      ret
 
-# rax = 길이 → rax = 새 열의 집 주소. [길이][칸 × 길이]
-열만들기손:
-        test rax, rax
-        js 1f
-        cmp rax, HEAPSZ / 8
-        ja 2f
-        mov rdx, [HEAPCUR]
-        lea rcx, [rdx + rax * 8 + 8]
-        cmp rcx, HEAPSZ
-        ja 2f
-        mov [HEAPCUR], rcx
-        mov [rdx + HEAP], rax
-        mov rax, rdx
+# rax 의 십진 글자를 임시글에 적는다. 임시글은 옮겨 적기만 하고 돌려주지 않는다
+임시수:
+        mov edi, NUMBUF + 32
+        call 수적기
+        mov rsi, rdi
+        mov ecx, NUMBUF + 32
+        sub ecx, edi
+        mov [임시글], rcx
+        mov edi, 임시글 + 8
+        rep movsb
         ret
-1:      mov edi, 까닭_열크기
-        jmp 손오류
-2:      mov edi, 까닭_집가득
+
+# ======== 글과 열의 터 ========
+# 글과 열의 값은 [길이] 의 주소다. 바뀌지 않는 글은 여럿이 함께 가리켜도 된다.
+#     글  [길이 = 바이트 수][바이트들][\n]     끝의 줄바꿈은 한 번에 찍으려고 붙여 둔다. 길이에 안 든다
+#     열  [길이 = 칸 수][칸 × 8]
+# 그 앞 8바이트가 덩이의 머리다: 크기(16의 배수) | 1 살아 있음 | 2 칸마다 살펴야 함 | 4 빈 덩이.
+# 원문에 적힌 글은 기계어 곁에 있다. 머리가 없고 치우지도 않는다.
+#
+# 자리가 모자라면 치운다: 이름 칸·값 더미·기계 더미에서 닿는 덩이만 남긴다. 어느 칸이 글이고
+# 어느 칸이 수인지 모르므로, 덩이의 처음을 가리키는 값은 모두 글이나 열로 친다. 덩이를 옮기지 않으니
+# 수를 잘못 보아도 조금 더 남을 뿐이다.
+
+# 새 덩이. rdi = 알맹이 바이트(길이 칸은 빼고), esi = 0 글·수만 든 열, 2 글이나 열이 든 열
+#   → rax = [길이] 의 주소, edx = 1 이면 알맹이가 처음부터 0 이다
+# 치우기가 일어날 수 있다. 살릴 글과 열은 부르는 쪽이 기계 더미에 올려 둔다
+새것:
+        mov rax, OBJSZ - 64
+        cmp rdi, rax
+        ja 자리오류
+        add rdi, 31
+        and rdi, -16
+        .ifdef 늘비움                   # 검사용: 새 덩이마다 치운다
+        push rsi
+        cmp qword ptr [꼭대기], 0
+        je 1f
+        call 틈닫기
+        call 치우기
+1:      pop rsi
+        .endif
+2:      mov rax, [틈]
+        lea rcx, [rax + rdi]
+        cmp rcx, [틈끝]
+        ja 4f
+        mov [틈], rcx
+        or rsi, rdi
+        mov [rax], rsi
+        mov r8, OBJ
+        mov rdx, rax
+        sub rdx, r8
+        shr rdx, 4
+        mov r8, BITS
+        bts qword ptr [r8], rdx
+        xor edx, edx
+        cmp rax, [더럼]
+        setae dl
+        cmp rcx, [더럼]
+        jbe 3f
+        mov [더럼], rcx
+3:      add rax, 8
+        ret
+4:      call 틈찾기
+        jmp 2b
+
+# rdi 바이트가 들어갈 틈을 마련한다. 못 하면 오류로 끝난다. rdi·rsi 를 지킨다
+틈찾기:
+        push rsi
+        cmp qword ptr [꼭대기], 0
+        jne 1f
+        call 터잡기
+1:      call 틈닫기
+        call 사슬에서
+        jnc 2f
+        call 위로
+        jnc 2f
+        call 치우기
+        call 사슬에서
+        jnc 2f
+        # 치워도 맞는 틈이 없다. 산 것의 반만큼은 더 쓴 뒤에 다시 치운다
+        mov rax, [산것]
+        shr rax, 1
+        mov ecx, 첫한도
+        cmp rax, rcx
+        cmovb rax, rcx
+        add rax, rdi
+        and rax, -16
+        add rax, [꼭대기]
+        call 한도두기
+        call 위로
+        jc 자리오류
+2:      pop rsi
+        ret
+
+# 한도 = rax. 터의 끝을 넘지 않는다
+한도두기:
+        cmp rax, [터끝]
+        cmova rax, [터끝]
+        mov [한도], rax
+        ret
+
+터잡기:
+        push rdi
+        push r9
+        push r10
+        mov r12, OBJSZ
+1:      mov rdi, OBJ
+        mov rsi, r12
+        call 터얻기
+        jns 2f
+        shr r12, 1
+        cmp r12, OBJMIN
+        jae 1b
+        jmp 자리오류
+2:      mov rdi, BITS
+        mov rsi, r12
+        shr rsi, 7
+        call 터얻기
+        js 자리오류
+        mov rdi, MARKS
+        mov rsi, r12
+        shr rsi, 2
+        call 터얻기
+        js 자리오류
+        mov rax, OBJ
+        mov [꼭대기], rax
+        mov [더럼], rax
+        add r12, rax
+        mov [터끝], r12
+        add rax, 첫한도
+        call 한도두기
+        pop r10
+        pop r9
+        pop rdi
+        ret
+
+# 쓰던 틈의 남은 자리를 빈 덩이로 적어 둔다. 치울 때 덩이를 차례로 밟으므로 빈 데가 있으면 안 된다
+틈닫기:
+        mov rax, [틈]
+        mov rcx, [틈끝]
+        sub rcx, rax
+        jbe 2f
+        or rcx, 4
+        mov [rax], rcx
+        add rax, 16
+        cmp rax, [더럼]
+        jbe 1f
+        mov [더럼], rax
+1:      xor eax, eax
+        mov [틈], rax
+        mov [틈끝], rax
+2:      ret
+
+# 치워서 생긴 빈 덩이 가운데 맞는 것을 틈으로 삼는다. 없으면 CF=1
+사슬에서:
+        mov r8d, 빈사슬                 # 이 고리를 가리키는 자리
+1:      mov rax, [r8]
+        test rax, rax
+        jz 3f
+        mov rcx, [rax]
+        and rcx, -16
+        cmp rcx, rdi
+        jae 4f
+        cmp rdi, 256                    # 작은 것을 찾을 때는 안 맞는 틈을 버리고 지나간다.
+        ja 2f                           # 다음에 치울 때 다시 모인다. 같은 틈을 두 번 안 본다
+        mov rdx, [rax + 8]
+        mov [r8], rdx
+        jmp 1b
+2:      lea r8, [rax + 8]
+        jmp 1b
+3:      stc
+        ret
+4:      mov rdx, [rax + 8]
+        mov [r8], rdx
+        mov [틈], rax
+        add rcx, rax
+        mov [틈끝], rcx
+        clc
+        ret
+
+# 한도 안에서 터를 위로 늘려 틈으로 삼는다. 넘으면 CF=1
+위로:
+        mov rax, [꼭대기]
+        lea rcx, [rax + rdi]
+        cmp rcx, [한도]
+        ja 1f
+        lea rdx, [rax + 0x10000]        # 적어도 64KB 씩
+        cmp rcx, rdx
+        cmovb rcx, rdx
+        cmp rcx, [한도]
+        cmova rcx, [한도]
+        mov [틈], rax
+        mov [틈끝], rcx
+        mov [꼭대기], rcx
+        clc
+        ret
+1:      stc
+        ret
+
+# 닿는 덩이만 남기고 빈 덩이를 사슬로 엮는다. 틈은 닫혀 있어야 한다. rdi 를 지킨다
+치우기:
+        push rdi
+        push rbx
+        push r9                         # 얇은 인자도 뿌리다: 기계 더미와 함께 훑는다
+        mov qword ptr [셈글], 0
+        mov r12, BITS
+        mov r14, OBJ + 8
+        mov r11, [꼭대기]
+        sub r11, r14
+        mov r8, MARKS
+        mov rsi, rsp
+        mov rdi, [처음더미]
+        call 훑기
+        mov esi, VSTACK
+        lea rdi, [VSTACK + r13 * 8]
+        call 훑기
+        mov esi, LOCALS
+        lea rdi, [LOCALS + r10 * 8]
+        call 훑기
+        mov rbx, MARKS
+1:      cmp r8, rbx
+        je 2f
+        sub r8, 8
+        mov rsi, [r8]
+        mov rdi, [rsi]
+        lea rdi, [rsi + rdi * 8 + 8]
+        add rsi, 8
+        call 훑기
+        jmp 1b
+
+2:      # 쓸기: 덩이를 차례로 밟는다. rdx = 이어진 빈 덩이의 처음
+        lea rsi, [r14 - 8]
+        mov rdi, [꼭대기]
+        mov r8d, 빈사슬
+        xor edx, edx
+        xor ebx, ebx                    # 산 바이트
+3:      cmp rsi, rdi
+        jae 7f
+        mov rax, [rsi]
+        mov rcx, rax
+        and rcx, -16
+        test al, 1
+        jz 5f
+        dec rax
+        mov [rsi], rax
+        add rbx, rcx
+        test rdx, rdx
+        jz 4f
+        call 맺기
+4:      add rsi, rcx
+        jmp 3b
+5:      test rdx, rdx
+        cmovz rdx, rsi
+        test al, 4
+        jnz 6f
+        lea rax, [rsi + 8]
+        sub rax, r14
+        shr rax, 4
+        btr qword ptr [r12], rax
+6:      add rsi, rcx
+        jmp 3b
+7:      test rdx, rdx
+        jz 8f
+        call 맺기
+8:      mov qword ptr [r8], 0
+        mov [산것], rbx
+        # 산 것의 두 배까지는 안 치우고 쓴다
+        lea rax, [rbx + rbx]
+        mov ecx, 첫한도
+        cmp rax, rcx
+        cmovb rax, rcx
+        lea rax, [rax + r14 - 8]
+        cmp rax, [꼭대기]
+        cmovb rax, [꼭대기]
+        call 한도두기
+        pop r9
+        pop rbx
+        pop rdi
+        ret
+
+# [rdx, rsi) 를 빈 덩이 하나로 맺어 사슬 끝에 단다
+맺기:
+        mov rax, rsi
+        sub rax, rdx
+        or rax, 4
+        mov [rdx], rax
+        mov [r8], rdx
+        lea r8, [rdx + 8]
+        xor edx, edx
+        ret
+
+# [rsi, rdi) 의 칸마다: 덩이의 처음을 가리키면 살리고, 열이면 나중에 그 속을 훑는다
+훑기:
+        cmp rsi, rdi
+        jae 3f
+1:      mov rax, [rsi]
+        add rsi, 8
+        sub rax, r14
+        cmp rax, r11
+        jae 2f
+        test al, 15
+        jnz 2f
+        mov rcx, rax
+        shr rcx, 4
+        bt qword ptr [r12], rcx
+        jnc 2f
+        add rax, r14
+        mov rcx, [rax - 8]
+        test cl, 1
+        jnz 2f
+        or rcx, 1
+        mov [rax - 8], rcx
+        test cl, 2
+        jz 2f
+        mov [r8], rax
+        add r8, 8
+2:      cmp rsi, rdi
+        jb 1b
+3:      ret
+
+# rdi 바이트짜리 새 글 → rax. 길이와 끝의 줄바꿈을 적었다. 알맹이는 부르는 쪽이 채운다
+글새로:
+        push rdi
+        inc rdi
+        xor esi, esi
+        call 새것
+        pop rdi
+        mov [rax], rdi
+        mov byte ptr [rax + rdi + 8], 10
+        ret
+
+# [rsi, rsi + rdi) 를 새 글로. 그 바이트가 든 글은 부르는 쪽이 더미에 올려 둔다
+글베낌:
+        push rsi
+        call 글새로
+        pop rsi
+        mov rcx, [rax]
+        lea rdi, [rax + 8]
+        rep movsb
+        ret
+
+# ======== 글 ========
+글출력:
+        손머리
+        lea rsi, [rdi + 8]
+        mov rdx, [rdi]
+        inc rdx
+        mov edi, 1
+        call 쓰기모두
+        js 쓰기오류
+        ret
+
+글쓰기:
+        손머리
+        mov rdx, [rsi]
+        add rsi, 8
+        call 쓰기모두
+        js 쓰기오류
+        ret
+
+# rdi 핸들에 rsi 부터 rdx 바이트. 못 쓰면 음수(js)
+쓰기모두:
+        test rdx, rdx
+        jz 1f
+        mov eax, 1
+        syscall
+        test rax, rax
+        js 2f
+        add rsi, rax
+        sub rdx, rax
+        jmp 쓰기모두
+1:      xor eax, eax
+2:      ret
+
+# 잇기. 한쪽이 비었으면 다른 쪽을 그대로 준다
+글글:
+        손머리
+        mov rax, rsi
+        cmp qword ptr [rdi], 0
+        je 1f
+        mov rax, rdi
+        cmp qword ptr [rsi], 0
+        jne 잇기
+1:      ret
+글수:
+        손머리
+        push rdi
+        mov rax, rsi
+        call 임시수
+        pop rdi
+        mov esi, 임시글
+        jmp 잇기
+수글:
+        손머리
+        push rsi
+        mov rax, rdi
+        call 임시수
+        pop rsi
+        mov edi, 임시글
+잇기:
+        push rdi
+        push rsi
+        mov rdi, [rdi]
+        add rdi, [rsi]
+        call 글새로
+        pop rdx
+        pop rsi
+        mov rcx, [rsi]
+        add rsi, 8
+        lea rdi, [rax + 8]
+        rep movsb
+        mov rcx, [rdx]
+        lea rsi, [rdx + 8]
+        rep movsb
+        ret
+
+# 견줌은 바이트 차례다. UTF-8 이라 글자 번호 차례와 같다
+글같다:
+        xor eax, eax
+        mov rcx, [rdi]
+        cmp rcx, [rsi]
+        jne 1f
+        lea rdi, [rdi + 8]
+        lea rsi, [rsi + 8]
+        repe cmpsb                      # 길이가 0 이면 위의 "같다" 가 남는다
+        sete al
+1:      ret
+글크다:
+        xchg rdi, rsi
+글작다:
+        xchg rdi, rsi                   # rsi 가 왼쪽, rdi 가 오른쪽
+        mov rdx, [rsi]
+        mov r8, [rdi]
+        mov rcx, rdx
+        cmp r8, rdx
+        cmovb rcx, r8
+        add rsi, 8
+        add rdi, 8
+        xor eax, eax                    # 짧은 쪽이 비었으면 "같다" 로 남는다
+        repe cmpsb
+        jne 1f
+        cmp rdx, r8                     # 앞이 같으면 짧은 것이 작다
+1:      setb al
+        ret
+
+글참:
+        xor eax, eax
+        cmp qword ptr [rdi], 0
+        setne al
+        ret
+
+바이트길이:
+        mov rax, [rdi]
+        ret
+
+글길이:
+        mov rcx, [rdi]
+        lea rsi, [rdi + 8]
+# rsi 부터 rcx 바이트에 든 글자 수 → rax. 글자의 둘째 바이트부터는 0x80~0xBF 다
+글자세기:
+        xor eax, eax
+        test rcx, rcx
+        jz 2f
+        xor edx, edx
+1:      cmp byte ptr [rsi], -64
+        setge dl
+        add rax, rdx
+        inc rsi
+        dec rcx
+        jnz 1b
+2:      ret
+
+# rdi = 글, rsi = 글자 번호 → rax = 그 글자의 바이트 자리. 번호 = 글자 수면 글의 끝이다.
+# 더 크거나 음수면 CF=1 이고 rdx = 글자 수. rdi·rsi 를 지킨다
+글자리:
+        mov rcx, [rdi]
+        xor eax, eax
+        xor edx, edx
+        cmp rdi, [셈글]
+        jne 1f
+        mov r8, [셈번호]
+        cmp rsi, r8
+        jb 1f                           # 부호 없이: 음수는 끝까지 세어 글자 수를 알린다
+        mov rdx, r8
+        mov rax, [셈자리]
+1:      cmp rdx, rsi
+        je 4f
+        cmp rax, rcx
+        jae 5f
+2:      inc rax
+        cmp rax, rcx
+        jae 3f
+        cmp byte ptr [rdi + rax + 8], -64
+        jl 2b
+3:      inc rdx
+        jmp 1b
+4:      mov [셈글], rdi
+        mov [셈번호], rdx
+        mov [셈자리], rax
+        clc
+        ret
+5:      stc
+        ret
+
+글읽기:
+        손머리
+        call 글자리
+        jc 글번호오류
+        cmp rax, [rdi]
+        je 글번호오류                   # 번호 = 글자 수: 읽을 글자가 없다
+        mov rsi, rax
+# rdi = 글, rsi = 바이트 자리 → 거기서 시작하는 한 글자
+한글자:
+        손머리
+        mov rcx, [rdi]
+        mov rax, rsi
+1:      inc rax
+        cmp rax, rcx
+        jae 2f
+        cmp byte ptr [rdi + rax + 8], -64
+        jl 1b
+2:      push rdi
+        sub rax, rsi
+        lea rsi, [rdi + rsi + 8]
+        mov rdi, rax
+        call 글베낌
+        pop rcx
+        ret
+
+# rdi = 글, rsi = 시작, rdx = 끝. [시작, 끝)
+글자르기:
+        손머리
+        push rdx
+        call 글자리
+        jc 글번호오류
+        mov r12, rax                    # 시작의 바이트 자리
+        pop rsi
+        cmp rsi, [셈번호]               # 끝이 시작보다 앞이면 벗어난 것이다
+        jl 1f
+        call 글자리
+        jc 글번호오류
+        push rdi
+        lea rsi, [rdi + r12 + 8]
+        sub rax, r12
+        mov rdi, rax
+        call 글베낌
+        pop rcx
+        ret
+1:      push rsi
+        mov rcx, [rdi]
+        lea rsi, [rdi + 8]
+        call 글자세기
+        mov rdx, rax
+        pop rsi
+# rsi = 번호, rdx = 글자 수
+글번호오류:
+        mov r12, rsi
+        mov r13, rdx
+        mov edi, 까닭_글번호
         jmp 손오류
 
-# rax = 몇째 인수 → rax = 핸들. 없는 인수나 못 여는 파일이면 음수
-인수열기손:
+# rdi = 글, rsi = 찾을 글 → 처음 나오는 글자 번호, 없으면 -1
+글찾기:
+        mov rdx, [rdi]
+        mov r8, [rsi]
+        add rdi, 8
+        add rsi, 8
+        sub rdx, r8                     # 마지막으로 맞춰 볼 자리
+        jb 3f
+        mov r11, rdi
+        lea r12, [rdi + rdx]
+1:      mov r14, rsi
+        mov rdx, rdi
+        mov rcx, r8
+        cmp rcx, rcx
+        repe cmpsb
+        mov rsi, r14
+        mov rdi, rdx
+        je 2f
+        inc rdi
+        cmp rdi, r12
+        jbe 1b
+3:      mov rax, -1
+        ret
+2:      mov rcx, rdi
+        sub rcx, r11
+        mov rsi, r11
+        jmp 글자세기
+
+글로:
+        손머리
+        mov rax, rdi
+        call 임시수
+        mov esi, 임시글 + 8
+        mov rdi, [임시글]
+        jmp 글베낌
+
+수로:
+        손머리
+        call 수읽기
+        cmp edx, 1
+        jb 1f
+        mov edi, 까닭_수아님
+        je 손오류
+        mov edi, 까닭_넘침
+        jmp 손오류
+1:      ret
+수인가:
+        call 수읽기
+        xor eax, eax
+        test edx, edx
+        sete al
+        ret
+
+# rdi = 글 → rax = 수, edx = 0 수다 · 1 수가 아니다 · 2 너무 크다. 앞뒤 빈칸은 본체만체한다
+수읽기:
+        mov rcx, [rdi]
+        lea rsi, [rdi + 8]
+        xor eax, eax
+        mov edx, 1
+1:      test rcx, rcx                   # 앞 빈칸
+        jz 9f
+        cmp byte ptr [rsi], ' '
+        ja 2f
+        inc rsi
+        dec rcx
+        jmp 1b
+2:      cmp byte ptr [rsi + rcx - 1], ' '       # 뒤 빈칸
+        ja 3f
+        dec rcx
+        jmp 2b
+3:      xor r8d, r8d                    # 1 = 음수
+        cmp byte ptr [rsi], '-'
+        jne 4f
+        inc r8d
+        jmp 5f
+4:      cmp byte ptr [rsi], '+'
+        jne 6f
+5:      inc rsi
+        dec rcx
+        jz 9f
+6:      movzx r11d, byte ptr [rsi]      # 음수로 모은다: 가장 작은 수도 담긴다
+        sub r11d, '0'
+        cmp r11d, 9
+        ja 9f
+        cmp edx, 2
+        je 7f
+        imul rax, rax, 10
+        jo 8f
+        sub rax, r11
+        jno 7f
+8:      mov edx, 2
+7:      inc rsi
+        dec rcx
+        jnz 6b
+        cmp edx, 2
+        je 10f
+        test r8d, r8d
+        jnz 11f
+        neg rax
+        jo 12f
+11:     xor edx, edx
+        ret
+12:     mov edx, 2
+10:     ret
+9:      mov edx, 1
+        ret
+
+# 첫 글자의 번호(유니코드)
+글자값:
+        손머리
+        mov rcx, [rdi]
+        xor esi, esi
+        xor edx, edx
+        test rcx, rcx
+        jz 글번호오류
+        movzx eax, byte ptr [rdi + 8]
+        cmp eax, 0xC0
+        jb 3f
+        mov edx, 0x1F                   # 둘째 바이트가 하나
+        mov r8d, 1
+        cmp eax, 0xE0
+        jb 1f
+        mov edx, 0x0F
+        inc r8d
+        cmp eax, 0xF0
+        jb 1f
+        mov edx, 0x07
+        inc r8d
+1:      and eax, edx
+        lea rsi, [rdi + 9]
+2:      movzx edx, byte ptr [rsi]
+        and edx, 0x3F
+        shl eax, 6
+        or eax, edx
+        inc rsi
+        dec r8d
+        jnz 2b
+3:      ret
+
+# 번호 → 그 글자 하나
+값글자:
+        손머리
+        mov eax, 0x10FFFF
+        cmp rdi, rax
+        ja 1f
+        mov eax, edi
+        shr eax, 11
+        cmp eax, 0x1B                   # 0xD800~0xDFFF 는 글자가 아니다
+        je 1f
+        mov eax, edi
+        mov esi, 임시글 + 8
+        mov ecx, 1
+        cmp eax, 0x80
+        jae 2f
+        mov [rsi], al
+        jmp 5f
+1:      mov edi, 까닭_글자값
+        jmp 손오류
+2:      inc ecx
+        mov edx, 0xC0
+        cmp eax, 0x800
+        jb 3f
+        inc ecx
+        mov edx, 0xE0
+        cmp eax, 0x10000
+        jb 3f
+        inc ecx
+        mov edx, 0xF0
+3:      mov r8d, ecx                    # 뒤에서부터 여섯 비트씩
+4:      dec r8d
+        jz 6f
+        mov edi, eax
+        and edi, 0x3F
+        or edi, 0x80
+        mov [rsi + r8], dil
+        shr eax, 6
+        jmp 4b
+6:      or eax, edx
+        mov [rsi], al
+5:      mov edi, ecx
+        jmp 글베낌
+
+# ======== 입력과 파일 ========
+
+# rdi = 물을 말 → 한 줄. 줄바꿈은 뺀다
+입력:
+        손머리
+        lea rsi, [rdi + 8]
+        mov rdx, [rdi]
+        mov edi, 1
+        call 쓰기모두
+        js 쓰기오류
+        lea rax, [rip + 빈글]
+        push rax                        # 여기까지 모은 것
+1:      mov rsi, [들임쓴]
+        mov rdx, [들임찬]
+        sub rdx, rsi
+        jnz 2f
+        xor edi, edi
+        mov esi, 들임칸
+        mov edx, 들임크기
+        xor eax, eax
+        syscall
+        test rax, rax
+        js 읽기오류
+        jz 4f
+        mov qword ptr [들임쓴], 0
+        mov [들임찬], rax
+        jmp 1b
+2:      lea rdi, [rsi + 들임칸]
+        mov r8, rdi
+        mov rcx, rdx
+        mov al, 10
+        repne scasb
+        sete al
+        movzx r12d, al                  # 1 = 줄이 끝났다
+        sub rdi, r8
+        add [들임쓴], rdi
+        mov rdx, rdi
+        sub rdx, r12
+        mov rsi, r8
+        pop rdi
+        push r12
+        call 이어붙임
+        pop r12
+        push rax
+        test r12d, r12d
+        jz 1b
+        pop rax
+        mov rcx, [rax]                  # 윈도 줄끝의 \r 도 뺀다
+        test rcx, rcx
+        jz 3f
+        cmp byte ptr [rax + rcx + 7], 13
+        jne 3f
+        dec rcx
+        mov [rax], rcx
+        mov byte ptr [rax + rcx + 8], 10
+3:      ret
+4:      pop rax                         # 줄바꿈 없이 끝난 마지막 줄
+        cmp qword ptr [rax], 0
+        jne 3b
+        mov edi, 까닭_입력끝
+        jmp 손오류
+
+# rdi = 글, rsi 부터 rdx 바이트(글·열의 터 밖) → 둘을 이은 새 글
+이어붙임:
+        push rdi
+        push rsi
+        push rdx
+        mov rdi, [rdi]
+        add rdi, rdx
+        call 글새로
+        pop rdx
+        pop r8
+        pop rsi
+        mov rcx, [rsi]
+        add rsi, 8
+        lea rdi, [rax + 8]
+        rep movsb
+        mov rsi, r8
+        mov rcx, rdx
+        rep movsb
+        ret
+
+# rdi = 핸들 → 끝까지 읽은 글. 모은 만큼씩 크게 잡아 옮겨 적는 일을 줄인다
+다읽기:
+        손머리
+        push rdi                        # [rsp+16] 핸들
+        lea rax, [rip + 빈글]
+        push rax                        # [rsp+8] 모은 글
+        push 0                          # [rsp] 그 가운데 찬 바이트
+        test rdi, rdi
+        jnz 1f
+        mov rsi, [들임쓴]               # 입력이 미리 읽어 둔 것부터
+        mov rdx, [들임찬]
+        sub rdx, rsi
+        jz 1f
+        lea rsi, [rsi + 들임칸]
+        mov rdi, rax
+        push rdx
+        call 이어붙임
+        pop rdx
+        mov [rsp + 8], rax
+        mov [rsp], rdx
+        mov rax, [들임찬]
+        mov [들임쓴], rax
+1:      # 두 배(적어도 64KB)로 새로 잡고 앞을 옮긴다
+        mov rdi, [rsp]
+        add rdi, rdi
+        mov eax, 0x10000
+        cmp rdi, rax
+        cmovb rdi, rax
+        call 글새로
+        mov rsi, [rsp + 8]
+        add rsi, 8
+        lea rdi, [rax + 8]
+        mov rcx, [rsp]
+        rep movsb
+        mov [rsp + 8], rax
+2:      mov rax, [rsp + 8]
+        mov rdx, [rax]
+        mov rcx, [rsp]
+        sub rdx, rcx
+        jz 1b                           # 가득 찼다
+        lea rsi, [rax + rcx + 8]
+        mov rdi, [rsp + 16]
+        xor eax, eax
+        syscall
+        test rax, rax
+        js 읽기오류
+        jz 3f
+        add [rsp], rax
+        jmp 2b
+3:      pop rcx
+        pop rax
+        pop rdi
+        mov [rax], rcx
+        mov byte ptr [rax + rcx + 8], 10
+        ret
+
+# rdi = 경로 글 → 핸들. 못 열면 음수
+글열기:
         xor esi, esi
         xor edx, edx
         jmp 1f
-인수만들기손:
+글만들기:
+        mov esi, 577
+        mov edx, 420
+1:      mov rcx, [rdi]
+        cmp rcx, 4096
+        jae 2f
+        mov r8d, esi
+        lea rsi, [rdi + 8]
+        mov edi, 길칸
+        rep movsb
+        mov byte ptr [rdi], 0
+        mov edi, 길칸
+        mov esi, r8d
+        jmp 열어
+2:      mov rax, -36                    # 이름이 너무 길다
+        ret
+
+# rax = 몇째 인수 → rax = 핸들. 없는 인수나 못 여는 파일이면 음수
+인수열기:
+        xor esi, esi
+        xor edx, edx
+        jmp 1f
+인수만들기:
         mov esi, 577                    # 쓰기 | 만들기 | 비우기
         mov edx, 420                    # 0644
 1:      test rax, rax
@@ -137,18 +1089,89 @@ _start:
         jae 2f
         mov rcx, [ARGV]
         mov rdi, [rcx + rax * 8]
-        mov eax, 2
+열어:   mov eax, 2
         syscall
         ret
 2:      mov rax, -1
         ret
 
+# ======== 열 ========
+
+# rax = 길이 → 0 으로 찬 열
+열만들기:
+        mov rdi, rax
+        xor esi, esi
+# rdi = 길이, rsi = 칸마다 넣을 수
+채운수열:
+        xor edx, edx
+        jmp 1f
+# rsi = 칸마다 넣을 글이나 열
+채운글열:
+        mov edx, 2
+1:      손머리
+        test rdi, rdi
+        js 2f
+        mov rax, OBJSZ / 8
+        cmp rdi, rax
+        ja 자리오류
+        push rdi
+        push rsi
+        shl rdi, 3
+        mov esi, edx
+        call 새것
+        pop rsi
+        pop rcx
+        mov [rax], rcx
+        test rsi, rsi                   # 0 을 넣을 자리가 이미 0 이면 건드리지 않는다
+        setnz r8b
+        xor dl, 1
+        or dl, r8b
+        jz 3f
+        mov rdx, rax
+        lea rdi, [rax + 8]
+        mov rax, rsi
+        rep stosq
+        mov rax, rdx
+3:      ret
+2:      mov edi, 까닭_열크기
+        jmp 손오류
+
+# rdi = 글 → 바이트마다 한 칸인 열
+바이트열:
+        손머리
+        push rdi
+        mov rdi, [rdi]
+        push rdi
+        shl rdi, 3
+        xor esi, esi
+        call 새것
+        pop rcx
+        pop rsi
+        mov [rax], rcx
+        test rcx, rcx
+        jz 2f
+        xor edx, edx
+1:      movzx r8d, byte ptr [rsi + rdx + 8]
+        mov [rax + rdx * 8 + 8], r8
+        inc rdx
+        cmp rdx, rcx
+        jb 1b
+2:      ret
+
 # ======== 멈춘 까닭 알리기 ========
 
-# 손 안에서 생긴 오류: edi = 까닭, [rsp] = 이 손을 부른 기계어
+자리오류:
+        mov edi, 까닭_자리
+        jmp 손오류
+쓰기오류:
+        mov edi, 까닭_쓰기
+        jmp 손오류
+읽기오류:
+        mov edi, 까닭_읽기
+# 손 안에서 난 오류: edi = 까닭, 부른곳 = 이 손을 부른 기계어. 글번호면 r12·r13 = 번호·길이
 손오류:
         mov ebp, edi
-        pop rax
+        mov rax, [부른곳]
         dec rax                         # 부른 명령 안쪽 — 돌아갈 곳은 다음 줄일 수 있다
         call 줄구하기
         jmp 알림
@@ -186,7 +1209,7 @@ _start:
         test r14d, r14d
         jnz 알림
         # 뼈 안에서 멈췄다: 더미 위쪽에서 부른 기계어를 찾는다
-        mov r8d, 8
+        mov r8d, 16
 3:      mov rax, [rbx]
         add rbx, 8
         call 줄구하기
@@ -195,7 +1218,7 @@ _start:
         dec r8d
         jnz 3b
 
-# ebp = 까닭, r14d = 줄(0 이면 모름), r12·r13 = 열 번호·길이
+# ebp = 까닭, r14d = 줄(0 이면 모름), r12·r13 = 번호·길이
 알림:
         mov edi, MSGBUF
         lea rsi, [rip + 말머리]
@@ -212,8 +1235,10 @@ _start:
         mov rsi, [rax + rbp * 8]
         call 붙임
         cmp ebp, 까닭_열번호
-        jne 2f
-        lea rsi, [rip + 말번호]
+        je 2f
+        cmp ebp, 까닭_글번호
+        jne 3f
+2:      lea rsi, [rip + 말번호]
         call 붙임
         mov rax, r12
         call 붙수
@@ -221,7 +1246,7 @@ _start:
         call 붙임
         mov rax, r13
         call 붙수
-2:      mov byte ptr [rdi], 10
+3:      mov byte ptr [rdi], 10
         inc edi
         mov edx, edi
         sub edx, MSGBUF
@@ -282,20 +1307,25 @@ _start:
         말 말행, "행] "
         말 말번호, " — 번호 "
         말 말길이, ", 길이 "
+        말 말못얻음, "실행 오류: 기억할 자리를 얻을 수 없다\n"
 
         말 까닭1, "셈이 64비트를 넘쳤다"
         말 까닭2, "0으로 나눴다"
         말 까닭3, "열 번호가 벗어났다"
         말 까닭4, "열의 길이가 0보다 작다"
-        말 까닭5, "집이 가득 찼다"
+        말 까닭5, "글과 열을 둘 자리가 모자란다"
         말 까닭6, "집 주소가 벗어났다"
         말 까닭7, "묶음을 너무 깊이 불렀다"
         말 까닭8, "읽을 수 없는 파일이다"
         말 까닭9, "쓸 수 없는 파일이다"
         말 까닭10, "열리지 않은 파일이다"
-        말 까닭11, "열이 아닌 것을 열로 썼다"
-        말 까닭12, "집 밖을 건드렸다"
+        말 까닭11, "집 밖을 건드렸다"
+        말 까닭16, "글자 번호가 벗어났다"
+        말 까닭17, "수로 바꿀 수 없는 글이다"
+        말 까닭18, "그런 번호의 글자는 없다"
+        말 까닭19, "입력이 끝나 더 읽을 줄이 없다"
 
         .balign 8
-까닭표: .quad 까닭12, 까닭1, 까닭2, 까닭3, 까닭4, 까닭5, 까닭6, 까닭7
-        .quad 까닭8, 까닭9, 까닭10, 까닭11, 까닭12, 까닭12, 까닭12, 까닭12
+까닭표: .quad 까닭11, 까닭1, 까닭2, 까닭3, 까닭4, 까닭5, 까닭6, 까닭7
+        .quad 까닭8, 까닭9, 까닭10, 까닭11, 까닭11, 까닭11, 까닭11, 까닭11
+        .quad 까닭16, 까닭17, 까닭18, 까닭19
