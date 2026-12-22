@@ -116,18 +116,6 @@ EXTRA = {  # 상수명 → 문자열 (참/거짓/없음/함수 등 키워드와 
     'STR_GOREUGI': '고르기',
     'STR_OORYU': '오류',
     'STR_BONAEGI': '보내기',
-    'STR_TEKST': '텍스트: ',
-    'STR_BOGI': '보기: ',
-    'STR_YOCHEONG': '요청: ',
-    'STR_AI_OR': ' 나 ',          # 'ANTHROPIC_API_KEY 나 OPENAI_API_KEY'
-    'STR_AI_SYS_CLASSIFY': '다음 텍스트를 주어진 보기 중 정확히 하나로 분류하고, 그 보기 라벨만 출력하세요.',
-    'STR_AI_SYS_SUM_A': '다음 텍스트를 핵심만 담아 ',
-    'STR_AI_SYS_SUM_B': '문장 이내로 간결히 요약하세요. 요약문만 출력하세요.',
-    'STR_AI_SYS_TR_A': '다음 텍스트를 ',
-    'STR_AI_SYS_TR_B': '(으)로 자연스럽게 번역하세요. 번역문만 출력하세요.',
-    'STR_AI_SYS_EXTRACT': '다음 텍스트에서 요청한 정보만 뽑아 값만 출력하세요. 설명·문장 없이 값만.',
-    'STR_AI_DEF_LANG': '영어',
-    'STR_AI_DEF_EXTRACT': '핵심 정보',
     'STR_JONGNYU': '종류',
     'STR_KEUGI': '크기',
     'STR_SUJEONGSIGAG': '수정시각',
@@ -199,14 +187,6 @@ MESSAGES = {  # 상수명 → printf 형식 오류 메시지
     'ERR_FILE_READ': '파일을 읽을 수 없습니다: %s',
     'ERR_FILE_WRITE': '파일에 쓸 수 없습니다: %s',
     'ERR_JSON_PARSE': '제이슨파싱 오류: %s',
-    'STR_AI_NO_KEY': '[AI 키 없음] %s를 설정하면 실제 답을 받아요. (물음: %s)',
-    'ERR_AI': 'AI 호출 실패: %s',
-    'FMT_AI_BAD_KEY': '%s 에 쓸 수 없는 글자가 있습니다',
-    'FMT_AI_BAD_URL': '%s 은 http:// 나 https:// 로 시작하는 주소여야 합니다',
-    'STR_AI_REFUSED': '모델이 답을 거절했습니다',
-    'STR_AI_NO_ANSWER': '응답에 답이 없습니다',
-    # C 는 TLS 를 직접 하지 않고 curl 프로그램을 부른다 — 파이썬에는 없는 오류
-    'STR_AI_NO_CURL': 'curl 프로그램이 필요합니다 — 설치한 뒤 다시 실행하세요',
     'FMT_FUNC_REPR': '<함수 %s>',
     'ERR_STORE_NAME': "저장소: 이름은 한글·영문·숫자·_ 로 된 한 단어여야 합니다 — '%s'",
     'ERR_CD_NOFOLDER': "위치변경: '%s' 폴더가 없습니다",
@@ -232,7 +212,7 @@ MESSAGES = {  # 상수명 → printf 형식 오류 메시지
 }
 # 원문에 없는 C 구현 고유 메시지 — 검증 면제
 ALLOW_NEW = {'ERR_NOT_IMPLEMENTED', 'ERR_INT_OVERFLOW', 'ERR_INT_LITERAL', 'ERR_NO_MEMORY',
-             'ERR_FILE_READ', 'ERR_FILE_WRITE', 'STR_AI_NO_CURL',
+             'ERR_FILE_READ', 'ERR_FILE_WRITE',
              'ERR_JSON_PARSE', 'STR_USAGE', 'STR_BANNER', 'STR_CLEARED_FMT',
              'STR_UNKNOWN_CMD_FMT'}
 

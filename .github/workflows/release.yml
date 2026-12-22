@@ -115,7 +115,6 @@ jobs:
 
           그다음 `가나다 실행 파일.ㄱㄴㄷ` · `가나다 대화`. 네이티브 빌드(`가나다 빌드` · `가나다 나`)에는
           clang 15 이상이 있어야 한다 — 없으면 `가나다 실행` 은 인터프리터로 돌고 결과는 같다.
-          AI 함수(`질문` · `요약` · `번역` …)에는 `curl` 프로그램과 `ANTHROPIC_API_KEY` 나 `OPENAI_API_KEY` 환경변수가 있어야 한다.
           다른 플랫폼은 소스에서: `cd ganada-c && make && sudo make install`. 받은 파일은 `SHA256SUMS` 로 확인한다.
           EOF
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \

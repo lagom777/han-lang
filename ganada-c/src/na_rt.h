@@ -17,7 +17,7 @@
  *   - na_fail prints "오류: [na_line행] msg" plus the source line exactly like
  *     main.c run_file, then exits 1. na_init hands it the program source.
  *
- * Full language (lists, dicts, web, db, AI, …) still requires the interpreter.
+ * Full language (lists, dicts, web, db, …) still requires the interpreter.
  */
 #ifndef NA_RT_H
 #define NA_RT_H
