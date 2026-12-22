@@ -14,7 +14,7 @@ make golden-check    # 코퍼스가 정답지와 여전히 같은지만 확인 (
 
 | 구분 | 개수 | 출처 |
 | --- | --- | --- |
-| 케이스 | 367 | `tests/test_han.py` 를 AST로 파싱해 뽑은 `run(소스) == 기대` / 오류 부분문자열 단정 |
+| 케이스 | 368 | `tests/test_han.py` 를 AST로 파싱해 뽑은 `run(소스) == 기대` / 오류 부분문자열 단정 |
 | 예제 | 83 | `examples/*.ㄱㄴㄷ` 의 stdout (88개 중 제외 5개 빼고) |
 | 자가검증 | 2 | 러너가 정말 실패를 잡는지 증명하는 캐너리 |
 
@@ -85,7 +85,7 @@ stdout·stderr 캡처가 들어간다. **한 실행이 독차지해야 한다** 
 - `HAN_TEST_VAR=값123` — `환경변수` 테스트가 요구
 - `HOME=/ganada-golden-home` — `env.ㄱㄴㄷ` 가 HOME 을 찍는다(사람마다 다르면 동결 불가)
 - `TZ=UTC`
-- `OPENROUTER_API_KEY`·`OPENAI_API_KEY`·`ANTHROPIC_API_KEY` 는 unset — AI 예제를 stub 모드로 고정
+- `ANTHROPIC_API_KEY`·`OPENAI_API_KEY` 는 unset — AI 예제를 stub 모드로 고정
 - 표준입력은 `/dev/null` 또는 `.입력` 파일. 그 외 입력원은 없다
 - 예제는 매번 새로 비운 임시폴더에서 돌린다(파일 쓰는 예제가 서로 간섭하지 않게)
 

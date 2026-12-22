@@ -46,7 +46,7 @@ Interp *interp_new(void) {
     gc_set_interp(it);
     it->out = stdout;
     it->base_dir = strdup(".");
-    it->ai_model = str_from(STR_DEFAULT_MODEL);
+    it->ai_model = NULL;                    /* 안 정함 — 키가 있는 회사의 기본 모델(builtins.c ai_company) */
     for (int i = 0; i < NUM_KEYWORDS; i++)
         it->kw_ptr[i] = intern_cz(it, KEYWORD_TABLE[i]);
     for (int i = 0; i < B_COUNT; i++)
