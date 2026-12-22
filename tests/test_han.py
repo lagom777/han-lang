@@ -255,6 +255,52 @@ def test_ai_질문_stub_without_key():
     assert 'AI 키 없음' in out
 
 
+def test_ai_호출_모의서버():
+    # 키가 있으면 GANADA_AI_URL(기본 OpenRouter)로 보내고, 오류는 서버가 준 문구까지 담아 시도/잡기로 잡힌다.
+    # 두 구현 비교는 ganada-c/tools/conform.py ai — 여기서는 참조 구현이 보내는 것 자체를 못박는다.
+    import http.server
+    import json
+    import threading
+    받음 = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            요청 = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            받음.append((self.headers['Authorization'], 요청))
+            막힘 = 요청['messages'][-1]['content'] == '막힘'
+            답 = {'error': {'message': '키가 틀렸다'}} if 막힘 else {'choices': [{'message': {'content': '답!'}}]}
+            본문 = json.dumps(답).encode('utf-8')
+            self.send_response(401 if 막힘 else 200)
+            self.send_header('Content-Length', str(len(본문)))
+            self.end_headers()
+            self.wfile.write(본문)
+
+        def log_message(self, *a):
+            pass
+
+    서버 = http.server.HTTPServer(('127.0.0.1', 0), H)
+    threading.Thread(target=서버.serve_forever, daemon=True).start()
+    새환경 = {'OPENROUTER_API_KEY': ' sk-시험\n'.replace('시험', 'test'), 'no_proxy': '127.0.0.1',
+              'GANADA_AI_URL': 'http://127.0.0.1:%d/v1' % 서버.server_address[1]}
+    옛환경 = {k: os.environ.get(k) for k in 새환경}
+    os.environ.update(새환경)
+    try:
+        src = '출력(질문("안녕"))\n출력(추출("글", "값", "다른/모델"))\n시도 { 질문("막힘") } 잡기(오류) { 출력(오류) }'
+        assert run(src) == '답!\n답!\nAI 호출 실패: HTTP 401 — 키가 틀렸다\n'
+        assert 받음[0] == ('Bearer sk-test', {'model': 'openai/gpt-4o-mini', 'messages': [{'role': 'user', 'content': '안녕'}]})
+        assert 받음[1][1]['model'] == '다른/모델'
+        assert [m['role'] for m in 받음[1][1]['messages']] == ['system', 'user']
+        assert 받음[1][1]['messages'][1]['content'] == '요청: 값\n텍스트: 글'
+    finally:
+        for k, v in 옛환경.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        서버.shutdown()
+        서버.server_close()
+
+
 def test_ai_체계질문_stub_without_key():
     # 시스템+사용자 프롬프트. 키 없으면 마지막(사용자) 메시지를 echo하는 stub
     os.environ.pop('OPENROUTER_API_KEY', None)

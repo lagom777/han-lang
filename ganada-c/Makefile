@@ -37,6 +37,10 @@ SEC_OK = $(SEC_WORK)/통과표
 NATIVE_WORK := /tmp/ganada-native-work-$(shell echo $$$$)
 NATIVE_OK = $(NATIVE_WORK)/통과표
 
+# AI 회귀 그물 — 가나다로 쓴 모의 서버를 띄워 AI 함수가 정말 부르는지 본다(curl 필요, 없으면 건너뜀).
+AI_WORK := /tmp/ganada-ai-work-$(shell echo $$$$)
+AI_OK = $(AI_WORK)/통과표
+
 ganada: $(SRCS) $(HDRS) $(EMBED)
 	$(CC) $(CFLAGS) $(DEFS) $(THREADS) -o ganada $(SRCS) -lm
 
@@ -64,6 +68,10 @@ test: ganada
 	@GANADA_BIN=$(GANADA_BIN) GANADA_NATIVE_WORK=$(NATIVE_WORK) GANADA_NATIVE_OK=$(NATIVE_OK) $(GANADA_BIN) 실행 tests/네이티브회귀.ㄱㄴㄷ || true
 	@test -f $(NATIVE_OK) || { echo "[네이티브회귀] 검사 실패 — 통과표 없음 (작업폴더 남김: $(NATIVE_WORK))"; exit 1; }
 	@rm -rf $(NATIVE_WORK)
+	@rm -rf $(AI_WORK)
+	@GANADA_FORCE_INTERP=1 GANADA_BIN=$(GANADA_BIN) GANADA_AI_WORK=$(AI_WORK) GANADA_AI_OK=$(AI_OK) $(GANADA_BIN) 실행 tests/AI회귀.ㄱㄴㄷ || true
+	@test -f $(AI_OK) || { echo "[AI회귀] 검사 실패 — 통과표 없음 (작업폴더 남김: $(AI_WORK))"; exit 1; }
+	@rm -rf $(AI_WORK)
 
 # 교차 검증(파이썬 필요) — 가나다.py 를 정답지로 직접 대조
 test-conform:
