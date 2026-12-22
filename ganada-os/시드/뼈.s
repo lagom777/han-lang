@@ -97,7 +97,7 @@ _start:
         xor r13d, r13d
         mov ebx, LOCALS
         xor ebp, ebp
-        mov r10d, 32
+        mov r10d, 칸수
         jmp qword ptr [rip + 시작곳]
 
 울타리:

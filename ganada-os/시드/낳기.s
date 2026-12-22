@@ -1271,19 +1271,19 @@ e19:
         jmp 4f
 3:      # 두꺼운 부르기: 막 하나를 새로 쓴다
         내
-        cmp r10, DEPTH * 32
+        cmp r10, DEPTH * 칸수
         끝
         함정 크거나같, 까닭_깊이
         내
         push rbp
         mov rbp, r10
-        add r10, 32
+        add r10, 칸수
         .byte 0xe8
         끝
         mov rdx, rcx
         call 목표32
         내
-        sub r10, 32
+        sub r10, 칸수
         pop rbp
         끝
 4:      test r8d, r8d

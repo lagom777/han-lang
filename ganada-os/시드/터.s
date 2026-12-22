@@ -36,9 +36,10 @@
         .equ GUARD0,    DATA + 0xF000   # 울타리: 닿으면 멈춘다
         .equ VSTACK,    DATA + 0x10000  # 값 더미 8MB
         .equ GUARD1,    VSTACK + 0x800000
-        .equ LOCALS,    GUARD1 + 0x1000 # 이름 칸: 막마다 32칸
+        .equ LOCALS,    GUARD1 + 0x1000 # 이름 칸
+        .equ 칸수,      64              # 막마다. 첫묶기의 한계와 같다
         .equ DEPTH,     65536           # 두꺼운 부르기의 깊이
-        .equ GUARD2,    LOCALS + DEPTH * 256
+        .equ GUARD2,    LOCALS + DEPTH * 칸수 * 8
         .equ HEAP,      GUARD2 + 0x1000 # 집
         .equ HEAPSZ,    0x10000000      # 256MB. 건드린 만큼만 실제로 쓴다
         .equ DATASZ,    HEAP + HEAPSZ - DATA
