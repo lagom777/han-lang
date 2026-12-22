@@ -11,8 +11,8 @@
         .include "시드/터.s"
         .global _start
 
-        .equ IRMAX,  0x40000            # 숫자열은 256KB 까지
-        .equ OUTMAX, DATA - BASE        # ELF 는 빈 칸 앞까지(4MB)
+        .equ IRMAX,  0x200000           # 숫자열은 2MB 까지
+        .equ OUTMAX, DATA - BASE        # ELF 는 빈 칸 앞까지(12MB)
         .equ OUTPAD, 0x8000             # 명령 하나가 넉넉히 들어갈 자리
         .equ 구멍,   0x7fffffff         # 나중에 메울 4바이트
 
@@ -28,6 +28,7 @@ mapbuf: .space (IRMAX + 1) * 4          # 숫자열 자리 → ELF 안 자리
 진입표: .space IRMAX + 16               # 1 = 얇은 묶음의 첫 자리
 슬롯표: .space IRMAX + 16               # 얇은 묶음의 인자 칸. 255 = 인자 없음
 낳은줄: .space IRMAX * 2                # (기계어 주소 u32, 원문 줄 u32)
+글칸:   .space IRMAX * 4                # 원문의 글들: [길이 u64][바이트들][\n] 을 8의 배수로
 얇은중: .quad 0
 얇슬롯: .quad 0
 줄표:   .quad 0                         # 숫자열 끝에 실려 온 (자리 u32, 줄 u32)
@@ -35,6 +36,8 @@ mapbuf: .space (IRMAX + 1) * 4          # 숫자열 자리 → ELF 안 자리
 줄차례: .quad 0
 지금줄: .quad 0
 낳은줄수: .quad 0
+글쓴:   .quad 0                         # 글칸에 쓴 바이트
+글밑:   .quad 0                         # 글칸이 놓일 주소. 첫 판이 끝나야 안다
 둘째판: .quad 0
 
 # 바로 뒤에 적은 기계어를 그대로 베껴 낸다:  내 … 끝
@@ -88,11 +91,17 @@ _start:
         call 분석
         call 한판
         mov r13, r12
+        # 기계어 뒤에 줄표, 그 뒤에 글칸이 온다
+        mov rax, [rip + 낳은줄수]
+        lea rax, [r12 + rax * 8 + BASE + 7]
+        and rax, -8
+        mov [rip + 글밑], rax
         mov qword ptr [rip + 둘째판], 1
         call 한판
         cmp r12, r13
         jne 깨짐
         call 줄표싣기
+        call 글칸싣기
         call 머리쓰기
         mov rdi, [rsp + 24]
         call 써내기
@@ -213,6 +222,10 @@ _start:
         je 건너글
         cmp eax, 22
         je 건너글
+        cmp eax, 42
+        je 건너글
+        cmp eax, 43
+        je 건너1
         ret
 건너8:  add r11, 8
         ret
@@ -355,6 +368,7 @@ _start:
         mov qword ptr [rip + 줄차례], 0
         mov qword ptr [rip + 지금줄], 0
         mov qword ptr [rip + 낳은줄수], 0
+        mov qword ptr [rip + 글쓴], 0
 1:      cmp r11, r9
         je 2f
         ja 깨짐
@@ -363,7 +377,7 @@ _start:
         call 얇생신
         movzx eax, byte ptr [r15 + r11]
         inc r11
-        cmp eax, 40
+        cmp eax, 43
         ja 깨짐
         lea rcx, [rip + 낳기타]
         call qword ptr [rcx + rax * 8]
@@ -527,7 +541,8 @@ _start:
         .quad e0,e1,e2,e3,e4,e5,e6,e7,e8,e9
         .quad e10,e11,e12,e13,e14,e15,e16,e17,e18,e19
         .quad e20,e21,e22,e23,e24,e25,e26,e27,e28,e29
-        .quad e30,e31,e32,e33,e34,e35,e36,e37,e38,e39,e40
+        .quad e30,e31,e32,e33,e34,e35,e36,e37,e38,e39
+        .quad e40,깨짐,e42,e43
 
 # ---- 0 끝 ----
 e0:
@@ -1450,20 +1465,17 @@ e36:
         끝
         ret
 
-# ---- 37~40 열: 집 위에 [길이][칸 × 길이] ----
+# ---- 37~40 열: [길이][칸 × 길이] 의 주소 ----
+# 열인지는 묶기가 이미 살폈다. 여기서는 번호만 본다
 e37:
         call 내림
         mov edi, 표_열만들기
         call 손부름
         jmp 올림
-# rax = 열, rcx = 번호를 살핀다. 부호 없이 견주므로 음수 번호도 함께 걸린다
+# rax = 열, rcx = 번호. 부호 없이 견주므로 음수 번호도 함께 걸린다. rsi = 길이 — 알림이 읽는다
 열살핌:
         내
-        cmp rax, HEAPSZ
-        끝
-        함정 크거나같, 까닭_열아님
-        내
-        mov rsi, [rax + HEAP]
+        mov rsi, [rax]
         cmp rcx, rsi
         끝
         함정 크거나같, 까닭_열번호
@@ -1476,7 +1488,7 @@ e38:
         끝
         call 열살핌
         내
-        mov rax, [rax + rcx * 8 + HEAP + 8]
+        mov rax, [rax + rcx * 8 + 8]
         mov [r15 + r13 * 8 - 8], rax
         끝
         ret
@@ -1489,19 +1501,83 @@ e39:
         끝
         call 열살핌
         내
-        mov [rax + rcx * 8 + HEAP + 8], rdi
+        mov [rax + rcx * 8 + 8], rdi
         끝
         ret
 e40:
         내
         mov rax, [r15 + r13 * 8 - 8]
-        cmp rax, HEAPSZ
-        끝
-        함정 크거나같, 까닭_열아님
-        내
-        mov rax, [rax + HEAP]
+        mov rax, [rax]
         mov [r15 + r13 * 8 - 8], rax
         끝
+        ret
+
+# ---- 42 글넣기: 원문의 글은 기계어 뒤 글칸에 두고 그 주소를 올린다 ----
+e42:
+        mov ecx, [r15 + r11]
+        add r11, 4
+        mov r8, [rip + 글밑]
+        add r8, [rip + 글쓴]
+        내
+        mov qword ptr [r15 + r13 * 8], 구멍
+        inc r13
+        끝
+        mov [r14 + r12 - 7], r8d
+        lea rsi, [r15 + r11]
+        add r11, rcx
+        cmp r11, r9
+        ja 깨짐
+        lea rdi, [rip + 글칸]
+        add rdi, [rip + 글쓴]
+        lea rax, [rcx + 16]             # 길이 8 + 줄바꿈 1 + 채움 7
+        and rax, -8
+        add [rip + 글쓴], rax
+        mov [rdi], rcx
+        add rdi, 8
+        rep movsb
+        mov byte ptr [rdi], 10
+        ret
+
+# ---- 43 손: 뼈의 손표에서 번호로 찾아 부른다 ----
+e43:
+        movzx ecx, byte ptr [r15 + r11]
+        inc r11
+        lea eax, [rcx - 1]
+        cmp eax, 손수
+        jae 깨짐
+        lea rax, [rip + 뼈물 + 표_손]
+        mov r8, [rax + rcx * 8]
+        mov r10, r8
+        shr r10, 56                     # 아래 네 비트 = 인자 수, 그 위 한 비트 = 값이 있나
+        mov ecx, r10d
+        and ecx, 15
+        cmp ecx, 2
+        ja 3f
+        je 2f
+        내
+        dec r13
+        mov rdi, [r15 + r13 * 8]
+        끝
+        jmp 4f
+2:      내
+        sub r13, 2
+        mov rdi, [r15 + r13 * 8]
+        mov rsi, [r15 + r13 * 8 + 8]
+        끝
+        jmp 4f
+3:      내
+        sub r13, 3
+        mov rdi, [r15 + r13 * 8]
+        mov rsi, [r15 + r13 * 8 + 8]
+        mov rdx, [r15 + r13 * 8 + 16]
+        끝
+4:      내
+        .byte 0xe8
+        끝
+        mov edi, r8d
+        call 상대32
+        test r10d, 16
+        jnz 올림
         ret
 
 # ======== 마무리 ========
@@ -1524,6 +1600,20 @@ e40:
         rep movsb
         ret
 
+# 줄표 뒤, 글밑에 글칸을 싣는다
+글칸싣기:
+        mov r12, [rip + 글밑]
+        sub r12, BASE
+        mov rcx, [rip + 글쓴]
+        lea rax, [r12 + rcx]
+        cmp rax, OUTMAX
+        ja 너무큼
+        lea rsi, [rip + 글칸]
+        lea rdi, [r14 + r12]
+        add r12, rcx
+        rep movsb
+        ret
+
 머리쓰기:
         lea rsi, [rip + 머리]
         mov rdi, r14
@@ -1531,14 +1621,14 @@ e40:
         rep movsb
         mov [r14 + 64 + 32], r12        # 기계어 조각의 길이
         mov [r14 + 64 + 40], r12
-        # 뼈의 앞 다섯 칸은 그대로, 뒤 세 칸은 줄표싣기가 이미 채웠다
+        # 뼈의 앞 다섯 칸은 그대로, 그 뒤 세 칸은 줄표싣기가 이미 채웠다
         lea rsi, [rip + 뼈물]
         lea rdi, [r14 + HDR]
         mov ecx, 표_시작
         rep movsb
-        lea rsi, [rip + 뼈물 + 표길이]
-        lea rdi, [r14 + HDR + 표길이]
-        mov ecx, 뼈길이 - 표길이
+        lea rsi, [rip + 뼈물 + 표_손]
+        lea rdi, [r14 + HDR + 표_손]
+        mov ecx, 뼈길이 - 표_손
         rep movsb
         ret
 
@@ -1551,10 +1641,7 @@ e40:
         .quad BONES_VA + 표길이         # 뼈의 _start
         .quad 64, 0
         .long 0
-        .word 64, 56, 2, 0, 0, 0
-        # 기계어: 읽기·실행
+        .word 64, 56, 1, 0, 0, 0
+        # 기계어와 원문의 글: 읽기·실행. 빈 칸은 뼈가 시작할 때 얻는다
         .long 1, 5
         .quad 0, BASE, BASE, 0, 0, 0x1000
-        # 빈 칸: 읽기·쓰기
-        .long 1, 6
-        .quad 0, DATA, DATA, 0, DATASZ, 0x1000
