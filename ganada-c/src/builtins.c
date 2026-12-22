@@ -1940,68 +1940,6 @@ static Value pad_common(Interp *it, Value *args, int n, int mode, const char *fn
     return v_str(gb_done(&b));
 }
 
-static Value b_model(Interp *it, Value *args, int n) {
-    if (n > 0) it->ai_model = v_stringify(args[0]);
-    return v_str(it->ai_model);
-}
-
-static Str *ai_stub(Str *content) {
-    Str *cut = str_sub_cp(content, 0, 30);
-    size_t need = strlen(STR_AI_NO_KEY) + cut->len + 8;
-    char *buf = malloc(need);
-    snprintf(buf, need, STR_AI_NO_KEY, cut->data);
-    return str_own(buf, strlen(buf));
-}
-
-static Value b_ai_q(Interp *it, Value *args, int n) {
-    (void)it;
-    return v_str(ai_stub(n > 0 ? v_stringify(args[0]) : str_from("")));
-}
-
-static Value b_ai_sq(Interp *it, Value *args, int n) {
-    (void)it;
-    return v_str(ai_stub(n > 1 ? v_stringify(args[1]) : str_from("")));
-}
-
-static Value b_ai_classify(Interp *it, Value *args, int n) {
-    Str *text = n > 0 ? v_stringify(args[0]) : str_from("");
-    GB labels; gb_init(&labels);
-    if (n > 1 && args[1].tag == VT_LIST) {
-        for (long i = 0; i < args[1].as.l->n; i++) {
-            if (i) gb_cz(&labels, ", ");
-            gb_str(&labels, v_stringify(args[1].as.l->items[i]));
-        }
-    }
-    GB user; gb_init(&user);
-    gb_cz(&user, STR_TEKST);
-    gb_str(&user, text);
-    gb_ch(&user, '\n');
-    gb_cz(&user, STR_BOGI);
-    gb_put(&user, labels.p, labels.n);
-    Str *u = gb_done(&user);
-    free(labels.p);
-    return v_str(ai_stub(u));
-}
-
-static Value b_ai_text1(Interp *it, Value *args, int n) {
-    (void)it;
-    /* yoyag/beonyeog: user content is the text itself */
-    return v_str(ai_stub(n > 0 ? v_stringify(args[0]) : str_from("")));
-}
-
-static Value b_ai_extract(Interp *it, Value *args, int n) {
-    (void)it;
-    Str *text = n > 0 ? v_stringify(args[0]) : str_from("");
-    Str *instr = n > 1 ? v_stringify(args[1]) : str_from("");
-    GB user; gb_init(&user);
-    gb_cz(&user, STR_YOCHEONG);
-    gb_str(&user, instr);
-    gb_ch(&user, '\n');
-    gb_cz(&user, STR_TEKST);
-    gb_str(&user, text);
-    return v_str(ai_stub(gb_done(&user)));
-}
-
 /* ---------------------------------------------------------------- module */
 static char *mod_path_join(const char *base, const char *path) {
     size_t need = strlen(base) + strlen(path) + 2;
@@ -4824,13 +4762,6 @@ Value builtin_dispatch(Interp *it, int id, Value *args, int n) {
     case B_WICHI: return b_find(it, args, n);
     case B_HABCHIGI: return b_join(it, args, n);
     case B_GEOKKURO: return b_reverse(it, args, n);
-    case B_MODEL: return b_model(it, args, n);
-    case B_JILMUN: return b_ai_q(it, args, n);
-    case B_CHEGYEJILMUN: return b_ai_sq(it, args, n);
-    case B_BUNRYU: return b_ai_classify(it, args, n);
-    case B_YOYAG: return b_ai_text1(it, args, n);
-    case B_BEONYEOG: return b_ai_text1(it, args, n);
-    case B_CHUCHUL: return b_ai_extract(it, args, n);
     case B_DAEMUNJA: return b_case(it, args, n, 1);
     case B_SOMUNJA: return b_case(it, args, n, 0);
     case B_DADEUMGI: return b_strip(it, args, n, 3);

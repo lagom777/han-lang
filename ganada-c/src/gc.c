@@ -261,7 +261,6 @@ static void gc_collect(void) {
     build_ranges();
 
     mark_val(g_it->retval);
-    if (g_it->ai_model) mark_hdr(HDR_OF(g_it->ai_model));
     for (int i = 0; i < g_it->nmods; i++) mark_hdr(HDR_OF(g_it->mod_dicts[i]));
     if (g_it->g) mark_env(g_it->g);
     /* every other live env is held by a C frame (found by the stack scan
