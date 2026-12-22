@@ -1335,22 +1335,8 @@ e22:
 
 # ---- 23 바이트읽기: 끝이면 -1 ----
 e23:
-        내
-        dec r13
-        mov rdi, [r15 + r13 * 8]
-        xor eax, eax
-        mov esi, ONEBYTE
-        mov edx, 1
-        syscall
-        test rax, rax
-        끝
-        함정 음수면, 까닭_읽기
-        내
-        movzx ecx, byte ptr [ONEBYTE]
-        dec rax
-        or rax, rcx
-        끝
-        jmp 올림
+        mov ecx, 손_읽기
+        jmp 손내기
 
 # ---- 24 바이트쓰기 ----
 e24:
@@ -1545,6 +1531,8 @@ e43:
         lea eax, [rcx - 1]
         cmp eax, 손수
         jae 깨짐
+# ecx = 손 번호
+손내기:
         lea rax, [rip + 뼈물 + 표_손]
         mov r8, [rax + rcx * 8]
         mov r10, r8
