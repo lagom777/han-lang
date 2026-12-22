@@ -139,6 +139,7 @@
 - `색칠(텍스트, 색이름)` → ANSI 색 입힌 문자열(빨강·초록·노랑·파랑·자주·청록·회색·굵게; 문자열 이스케이프에 ESC가 없어 색은 이 함수로만)
 
 ### AI (OpenRouter 경유; `OPENROUTER_API_KEY` 필요, 없으면 안내 stub 반환)
+C 구현은 `curl` 프로그램으로 부른다(없으면 오류). 실패는 `AI 호출 실패: …` 오류라 `시도/잡기` 로 잡는다 — 60초 동안 응답이 없으면 실패. `GANADA_AI_URL` 을 주면 같은 형식(OpenAI chat completions)의 다른 서버로 보낸다(키도 그 서버로 간다).
 - `모델([이름])` → 이름 주면 이후 기본 LLM 설정, 항상 현재 모델 반환(기본 `openai/gpt-4o-mini`)
 - `질문(프롬프트[, 모델])` → LLM 답변 문자열
 - `체계질문(시스템, 사용자[, 모델])` → 시스템 프롬프트로 행동을 제어한 LLM 답변
@@ -360,7 +361,7 @@ cd ganada-c && make                        # 도구 빌드 → ganada-c/ganada
 cd ganada-c && make install                # 설치 (PREFIX ?= /usr/local) → 어디서나 `가나다`
 cd ganada-c && make test                   # 회귀 검사 (파이썬 없이 — 골든 코퍼스 대조, 케이스 367)
 cd ganada-c && make test-conform           # 참조 구현과 교차검증 (파이썬 필요)
-python3 tests/test_han.py                  # 참조 구현 자체 테스트 166개 (파이썬 필요)
+python3 tests/test_han.py                  # 참조 구현 자체 테스트 167개 (파이썬 필요)
 python3 ganada-c/tools/fuzz_builtins.py 200  # 내장 함수 차분 퍼즈 — 무작위 식을 두 구현에 돌려 대조 (파이썬 필요)
 
 참조 구현으로 같은 프로그램을 돌려보려면: python3 가나다.py 실행 프로그램.ㄱㄴㄷ

@@ -14,6 +14,7 @@ import os
 import math
 import random as _random
 import json as _json
+import urllib.error
 import urllib.request
 import unicodedata
 from decimal import Decimal, ROUND_HALF_UP, localcontext
@@ -922,22 +923,59 @@ def _거꾸로(interp, args):         # 거꾸로(목록|문자열) → 뒤집�
     return list(reversed(x))
 
 
-def _ai_call(messages, model):     # 공통 OpenRouter 호출 (질문·체계질문 공유)
-    key = os.environ.get('OPENROUTER_API_KEY')
+_AI주소 = 'https://openrouter.ai/api/v1/chat/completions'
+
+
+class _되돌림안함(urllib.request.HTTPRedirectHandler):
+    """다른 주소로 넘기는 응답(3xx)을 따라가지 않는다 — 인증 키가 엉뚱한 서버로 간다."""
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def _ai_오류문(data):                # 응답 JSON 의 {"error": {"message": …}} 또는 {"error": "…"} 에서 문구만
+    오류 = data.get('error') if isinstance(data, dict) else None
+    if isinstance(오류, dict):
+        오류 = 오류.get('message')
+    return 오류 if isinstance(오류, str) and 오류 else None
+
+
+def _ai_call(messages, model):     # 공통 호출 (질문·체계질문·분류·요약·번역·추출). 기본은 OpenRouter
+    key = (os.environ.get('OPENROUTER_API_KEY') or '').strip()
     if not key:                    # 키 없으면 안내 stub(오프라인에서도 안전)
         last = messages[-1]['content'] if messages else ''
         return '[AI 키 없음] OPENROUTER_API_KEY를 설정하면 실제 답을 받아요. (물음: ' + last[:30] + ')'
+    # GANADA_AI_URL — 같은 형식(OpenAI chat completions)을 쓰는 다른 서버로 보낼 때. 키도 그 서버로 간다
+    url = (os.environ.get('GANADA_AI_URL') or '').strip() or _AI주소
+    if any(not '!' <= c <= '~' for c in key):
+        raise HanError('AI 호출 실패: OPENROUTER_API_KEY 에 쓸 수 없는 글자가 있습니다')
+    if not url.startswith(('http://', 'https://')) or any(not '!' <= c <= '~' for c in url):
+        raise HanError('AI 호출 실패: GANADA_AI_URL 은 http:// 나 https:// 로 시작하는 주소여야 합니다')
     try:
         req = urllib.request.Request(
-            'https://openrouter.ai/api/v1/chat/completions',
+            url,
             data=_json.dumps({'model': model, 'messages': messages}).encode('utf-8'),
             headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
         )
-        with urllib.request.urlopen(req, timeout=60) as r:
-            data = _json.loads(r.read().decode('utf-8'))
-        return data['choices'][0]['message']['content']
+        try:
+            with urllib.request.build_opener(_되돌림안함).open(req, timeout=60) as r:
+                상태, 본문 = r.status, r.read()
+        except urllib.error.HTTPError as e:
+            상태, 본문 = e.code, e.read()
     except Exception as e:
         raise HanError('AI 호출 실패: ' + str(e))
+    try:
+        data = _json.loads(본문.decode('utf-8'))
+    except ValueError:
+        data = None
+    문구 = _ai_오류문(data)
+    if not 200 <= 상태 < 300:
+        raise HanError(f'AI 호출 실패: HTTP {상태}' + (f' — {문구}' if 문구 else ''))
+    if 문구:                        # 200 으로 오는 오류도 있다
+        raise HanError('AI 호출 실패: ' + 문구)
+    try:
+        return data['choices'][0]['message']['content']
+    except (KeyError, IndexError, TypeError):
+        raise HanError('AI 호출 실패: 응답에서 답을 찾을 수 없습니다') from None
 
 
 DEFAULT_AI_MODEL = 'openai/gpt-4o-mini'
