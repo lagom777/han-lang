@@ -1,0 +1,16 @@
+#!/bin/sh
+# 묶고 낳고 돌린다:  ./돌리기 파일.ㄱㄴㄷ [인수 …]
+h=$(dirname "$0")
+if [ $# -lt 1 ]; then
+	echo "쓰임: 돌리기 파일.ㄱㄴㄷ [인수 …]" >&2
+	exit 1
+fi
+if [ ! -x "$h/낳기" ] || [ ! -x "$h/산출/첫묶기" ]; then
+	make -s -C "$h" 모두 >&2 || exit 1
+fi
+f=$1
+shift
+d=$(mktemp -d) || exit 1
+trap 'rm -rf "$d"' EXIT
+trap 'exit 130' INT TERM
+"$h/산출/첫묶기" "$f" "$d/숫자열" && "$h/낳기" "$d/숫자열" "$d/돌릴것" && "$d/돌릴것" "$@"
