@@ -363,8 +363,17 @@ _start:
 5:      stc
         ret
 4:      mov rdx, [rax + 8]
-        mov [r8], rdx
-        mov [틈], rax
+        cmp r8, 빈사슬
+        je 6f                           # 맨 앞의 것이다
+        # 지나온 것들은 사슬 끝으로 돌린다. 다음에는 여기서부터 찾으므로 안 맞는 틈들을 매번 다시 밟지 않는다
+        mov qword ptr [r8], 0
+        xchg r8, [사슬끝]
+        test rdx, rdx
+        jz 7f                           # 끝의 것을 떼었으면 앞은 그대로다
+        mov r11, [빈사슬]
+        mov [r8], r11
+6:      mov [빈사슬], rdx
+7:      mov [틈], rax
         add rcx, rax
         mov [틈끝], rcx
         clc
@@ -472,6 +481,7 @@ _start:
         jz 8f
         call 맺기
 8:      mov qword ptr [r8], 0
+        mov [사슬끝], r8
         mov [산것], rbx
         # 산 것의 두 배까지는 안 치우고 쓴다
         lea rax, [rbx + rbx]
