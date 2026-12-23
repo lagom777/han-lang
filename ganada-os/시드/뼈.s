@@ -345,40 +345,50 @@ _start:
         mov [틈끝], rax
 2:      ret
 
-# 치워서 생긴 빈 덩이 가운데 맞는 것을 틈으로 삼는다. 없으면 CF=1
+# 치워서 생긴 빈 덩이 가운데 맨 앞의 맞는 것을 틈으로 삼는다. 없으면 CF=1
 사슬에서:
         cmp rdi, [못찾은]               # 이만한 것은 없다고 이미 알면 다시 훑지 않는다
         jae 5f
         mov r8d, 빈사슬                 # 이 고리를 가리키는 자리
+        cmp rdi, 256
+        ja 6f
+        # 작은 것: 안 맞는 틈을 버리고 지나간다. 다음에 치울 때 다시 모인다. 같은 틈을 두 번 안 본다
 1:      mov rax, [r8]
         test rax, rax
         jz 3f
-        mov rcx, [rax]
+        lea rdx, [rax + 8]
+        cmp rdx, [찾던곳]               # 큰 것을 찾던 데가 떼어 낼 것의 고리면 맨 앞으로 물린다
+        jne 2f
+        mov [찾던곳], r8
+2:      mov rcx, [rax]
         and rcx, -16
-        cmp rcx, rdi
-        jae 4f
-        cmp rdi, 256                    # 작은 것을 찾을 때는 안 맞는 틈을 버리고 지나간다.
-        ja 2f                           # 다음에 치울 때 다시 모인다. 같은 틈을 두 번 안 본다
-        mov rdx, [rax + 8]
+        mov rdx, [rdx]
         mov [r8], rdx
-        jmp 1b
-2:      lea r8, [rax + 8]
-        jmp 1b
+        cmp rcx, rdi
+        jb 1b
+        jmp 4f
 3:      mov [못찾은], rdi
 5:      stc
         ret
-4:      mov rdx, [rax + 8]
-        cmp r8, 빈사슬
-        je 6f                           # 맨 앞의 것이다
-        # 지나온 것들은 사슬 끝으로 돌린다. 다음에는 여기서부터 찾으므로 안 맞는 틈들을 매번 다시 밟지 않는다
-        mov qword ptr [r8], 0
-        xchg r8, [사슬끝]
-        test rdx, rdx
-        jz 7f                           # 끝의 것을 떼었으면 앞은 그대로다
-        mov r11, [빈사슬]
-        mov [r8], r11
-6:      mov [빈사슬], rdx
-7:      mov [틈], rax
+        # 큰 것: 작은 틈은 작은 것들에게 남겨 두고 지나간다. 지난번보다 작지 않은 것을 찾으면 지난번에 찾은 데서
+        # 이어 찾는다. 그 앞에는 맞는 것이 없다
+6:      cmp rdi, [찾던것]
+        jb 7f
+        mov r8, [찾던곳]
+7:      mov rax, [r8]
+        test rax, rax
+        jz 3b
+        mov rcx, [rax]
+        and rcx, -16
+        cmp rcx, rdi
+        jae 8f
+        lea r8, [rax + 8]
+        jmp 7b
+8:      mov [찾던것], rdi
+        mov [찾던곳], r8
+        mov rdx, [rax + 8]
+        mov [r8], rdx
+4:      mov [틈], rax
         add rcx, rax
         mov [틈끝], rcx
         clc
@@ -486,7 +496,8 @@ _start:
         jz 8f
         call 맺기
 8:      mov qword ptr [r8], 0
-        mov [사슬끝], r8
+        mov qword ptr [찾던것], 0       # 사슬이 새것이다. 큰 것은 맨 앞에서부터 찾는다
+        mov qword ptr [찾던곳], 빈사슬
         mov [산것], rbx
         # 산 것의 두 배까지는 안 치우고 쓴다
         lea rax, [rbx + rbx]
