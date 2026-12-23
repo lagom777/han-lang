@@ -60,6 +60,10 @@
         손 바이트읽기, 1, 1             # 32
         손 글되풀이,   2, 1             # 33 글 * 수
         손 수되풀이,   2, 1             # 34 수 * 글
+        손 열더하기,   2, 0             # 35
+        손 열빼기,     1, 1             # 36 맨 끝
+        손 열자리빼기, 2, 1             # 37
+        손 열끼우기,   3, 0             # 38
 
 _start:
         # 빈 칸을 얻는다. 건드린 쪽만 실제로 쓴다
@@ -192,18 +196,21 @@ _start:
         ret
 
 # ======== 글과 열의 터 ========
-# 글과 열의 값은 [길이] 의 주소다. 바뀌지 않는 글은 여럿이 함께 가리켜도 된다.
-#     글  [길이 = 바이트 수][바이트들][\n]     끝의 줄바꿈은 한 번에 찍으려고 붙여 둔다. 길이에 안 든다
-#     열  [길이 = 칸 수][칸 × 8]
-# 그 앞 8바이트가 덩이의 머리다: 크기(16의 배수) | 1 살아 있음 | 2 칸마다 살펴야 함 | 4 빈 덩이.
+# 글의 값은 [길이] 의 주소다. 바뀌지 않으므로 여럿이 함께 가리켜도 된다.
+#     글    [길이 = 바이트 수][바이트들][\n]   끝의 줄바꿈은 한 번에 찍으려고 붙여 둔다. 길이에 안 든다
+# 열의 값은 상자의 주소다. 상자에는 몸의 주소 하나만 들었다. 칸이 모자라면 더 큰 몸으로 옮기고 상자만
+# 고친다. 그래서 같은 열을 가리키던 이름들에게 모두 함께 는다.
+#     상자  [몸의 주소]
+#     몸    [길이 = 칸 수][칸 × 8][남는 칸]    몇 칸까지 드는지는 덩이의 크기에서 안다. 남는 칸은 훑지 않는다
+# 그 앞 8바이트가 덩이의 머리다: 크기(16의 배수) | 1 살아 있음 | 2 칸마다 살펴야 함 | 4 빈 덩이 | 8 상자.
 # 원문에 적힌 글은 기계어 곁에 있다. 머리가 없고 치우지도 않는다.
 #
 # 자리가 모자라면 치운다: 이름 칸·값 더미·기계 더미에서 닿는 덩이만 남긴다. 어느 칸이 글이고
 # 어느 칸이 수인지 모르므로, 덩이의 처음을 가리키는 값은 모두 글이나 열로 친다. 덩이를 옮기지 않으니
 # 수를 잘못 보아도 조금 더 남을 뿐이다.
 
-# 새 덩이. rdi = 알맹이 바이트(길이 칸은 빼고), esi = 0 글·수만 든 열, 2 글이나 열이 든 열
-#   → rax = [길이] 의 주소, edx = 1 이면 알맹이가 처음부터 0 이다
+# 새 덩이. rdi = 알맹이 바이트(첫 칸은 빼고), esi = 0 글·수만 든 몸, 2 글이나 열이 든 몸, 8 상자
+#   → rax = 첫 칸의 주소, edx = 1 이면 알맹이가 처음부터 0 이다
 # 치우기가 일어날 수 있다. 살릴 글과 열은 부르는 쪽이 기계 더미에 올려 둔다
 새것:
         mov rax, OBJSZ - 64
@@ -487,7 +494,8 @@ _start:
         xor edx, edx
         ret
 
-# [rsi, rdi) 의 칸마다: 덩이의 처음을 가리키면 살리고, 열이면 나중에 그 속을 훑는다
+# [rsi, rdi) 의 칸마다: 덩이의 처음을 가리키면 살린다. 상자면 그 몸도 살리고, 글이나 열이 든 몸이면
+# 나중에 그 속을 훑는다
 훑기:
         cmp rsi, rdi
         jae 3f
@@ -508,8 +516,18 @@ _start:
         jnz 2f
         or rcx, 1
         mov [rax - 8], rcx
-        test cl, 2
+        test cl, 8
+        jz 4f
+        mov rax, [rax]                  # 상자의 몸. 몸 하나를 가리키는 상자는 하나뿐이다
+        mov rcx, [rax - 8]
+        test cl, 1
+        jnz 2f
+        or rcx, 1
+        mov [rax - 8], rcx
+4:      test cl, 2
         jz 2f
+        cmp qword ptr [rax], 0
+        je 2f
         mov [r8], rax
         add r8, 8
 2:      cmp rsi, rdi
@@ -1049,8 +1067,8 @@ _start:
 2:      mov rdi, r11
         xor esi, esi
         mov edx, 2
-        call 채움
-        push rax                        # [rsp+16] 열
+        call 몸짓기
+        push rax                        # [rsp+16] 몸
         push 0                          # [rsp+8] 몇째
         push 0                          # [rsp] 볼 자리
 3:      mov rdi, [rsp + 24]
@@ -1070,11 +1088,12 @@ _start:
         jmp 3b
 4:      mov rax, [rsp + 16]
         add rsp, 40
-        ret
+        jmp 상자에
 
 # rdi = 글을 담은 열, rsi = 사이에 넣을 말 → 모두 이은 글
 글합치기:
         손머리
+        mov rdi, [rdi]
         lea rax, [rip + 빈글]
         mov r8, [rdi]
         test r8, r8
@@ -1486,16 +1505,26 @@ _start:
 채운수열:
         손머리
         xor edx, edx
-        jmp 채움
+        jmp 1f
 # rsi = 칸마다 넣을 글
 채운글열:
         손머리
         mov edx, 2
-# rdi = 길이, rsi = 칸마다 넣을 값, edx = 0 수 · 2 글이나 열 → 열
-채움:
+1:      call 몸짓기
+# rax = 몸 → 그 몸을 담은 상자. 이것이 열의 값이다
+상자에:
+        push rax
+        xor edi, edi
+        mov esi, 8
+        call 새것
+        pop rcx
+        mov [rax], rcx
+        ret
+
+# rdi = 길이, rsi = 칸마다 넣을 값, edx = 0 수 · 2 글이나 열 → 몸
+몸짓기:
         test rdi, rdi
         js 2f
-        cmovz edx, edi                  # 칸이 없으면 훑을 것도 없다
         mov rax, OBJSZ / 8
         cmp rdi, rax
         ja 자리오류
@@ -1521,6 +1550,115 @@ _start:
 2:      mov edi, 까닭_열크기
         jmp 손오류
 
+# rdi = 열, rsi = 값. 맨 끝에 한 칸을 더한다
+열더하기:
+        손머리
+        mov rax, [rdi]
+        mov rcx, [rax]
+        call 몇칸까지
+        cmp rcx, rdx
+        jae 2f
+1:      mov [rax + rcx * 8 + 8], rsi
+        inc rcx
+        mov [rax], rcx
+        ret
+2:      push rsi
+        call 몸넓히기
+        pop rsi
+        jmp 1b
+
+# rax = 몸 → rdx = 드는 칸 수. 덩이의 크기에서 머리와 길이 칸을 뺀 것이다
+몇칸까지:
+        mov rdx, [rax - 8]
+        shr rdx, 4                      # 크기는 16의 배수이고 아래 네 비트는 표시다
+        lea rdx, [rdx + rdx - 2]
+        ret
+
+# rdi = 열 → 두 배 큰 몸으로 옮긴다. rax = 새 몸, rcx = 길이. rdi 를 지킨다
+몸넓히기:
+        push rdi
+        mov rcx, [rdi]
+        mov esi, [rcx - 8]
+        and esi, 2
+        mov rdi, [rcx]
+        shl rdi, 4
+        add rdi, 32                     # 적어도 네 칸
+        call 새것
+        pop rdx
+        mov rsi, [rdx]                  # 옛 몸. 옮기지 않으므로 치웠어도 그 자리다
+        mov rcx, [rsi]
+        inc rcx                         # 길이까지
+        mov rdi, rax
+        rep movsq
+        mov [rdx], rax
+        mov rdi, rdx
+        mov rcx, [rax]
+        ret
+
+# rdi = 열 → 맨 끝 칸을 떼어 준다
+열빼기:
+        손머리
+        mov rdx, [rdi]
+        mov rcx, [rdx]
+        dec rcx
+        js 1f
+        mov rax, [rdx + rcx * 8 + 8]
+        mov [rdx], rcx
+        ret
+1:      mov edi, 까닭_빈열
+        jmp 손오류
+
+# rdi = 열, rsi = 번호 → 그 칸을 떼어 주고 뒤의 칸들을 한 칸씩 당긴다
+열자리빼기:
+        손머리
+        mov rdx, [rdi]
+        mov rcx, [rdx]
+        cmp rsi, rcx
+        jae 열번호오류
+        lea rdi, [rdx + rsi * 8 + 8]
+        mov rax, [rdi]
+        dec rcx
+        mov [rdx], rcx
+        sub rcx, rsi
+        lea rsi, [rdi + 8]
+        rep movsq
+        ret
+
+# rdi = 열, rsi = 번호, rdx = 값. 그 번호 앞에 끼운다. 번호 = 길이면 맨 끝에 더하는 것과 같다
+열끼우기:
+        손머리
+        mov r11, rdx
+        mov rax, [rdi]
+        mov rcx, [rax]
+        cmp rsi, rcx
+        ja 열번호오류
+        call 몇칸까지
+        cmp rcx, rdx
+        jb 1f
+        push r11
+        push rsi
+        call 몸넓히기
+        pop rsi
+        pop r11
+1:      lea rdx, [rcx + 1]
+        mov [rax], rdx
+        lea rdi, [rax + rcx * 8 + 8]    # 끝에서부터 한 칸씩 민다
+        lea rdx, [rax + rsi * 8 + 8]
+        sub rcx, rsi
+        lea rsi, [rdi - 8]
+        std
+        rep movsq
+        cld
+        mov [rdx], r11
+        ret
+
+# rsi = 번호, rcx = 길이
+열번호오류:
+        mov r12, rsi
+        mov r13, rcx
+        mov edi, 까닭_열번호
+        jmp 손오류
+
 # rdi = 길이, rsi = 열, rdx = 그 열이 몇 겹인가 → 칸마다 그 열을 따로 베껴 담은 열.
 # 한 칸을 고쳐도 다른 칸은 그대로다
 채운열열:
@@ -1529,8 +1667,8 @@ _start:
         push rsi                        # [rsp+16] 본
         xor esi, esi
         mov edx, 2
-        call 채움
-        push rax                        # [rsp+8] 새 열
+        call 몸짓기
+        push rax                        # [rsp+8] 새 몸
         push 0                          # [rsp] 몇째
 1:      mov rdx, [rsp + 8]
         mov rcx, [rsp]
@@ -1547,52 +1685,50 @@ _start:
 2:      pop rcx
         pop rax
         add rsp, 16
-        ret
+        jmp 상자에
 
 # rdi = 열, rsi = 몇 겹인가(1 = 수나 글을 담았다) → 속의 열까지 베낀 새 열
 열베낌:
-        mov rax, rdi
-        mov rcx, [rdi]
-        test rcx, rcx
-        jz 3f                           # 빈 열에는 고칠 칸이 없으니 함께 써도 된다
+        mov rdi, [rdi]
         cmp rsi, 1
         ja 1f
         push rdi
         mov esi, [rdi - 8]
         and esi, 2
-        lea rdi, [rcx * 8]
+        mov rdi, [rdi]
+        shl rdi, 3
         call 새것
         pop rsi
         mov rcx, [rsi]
         inc rcx                         # 길이까지
         mov rdi, rax
         rep movsq
-        ret
+        jmp 상자에
 1:      push rsi                        # [rsp+24] 겹
-        push rdi                        # [rsp+16] 본
-        mov rdi, rcx
+        push rdi                        # [rsp+16] 본의 몸
+        mov rdi, [rdi]
         xor esi, esi
         mov edx, 2
-        call 채움
-        push rax                        # [rsp+8] 새 열
+        call 몸짓기
+        push rax                        # [rsp+8] 새 몸
         push 0                          # [rsp] 몇째
 2:      mov rcx, [rsp]
-        mov rdi, [rsp + 16]
-        mov rdi, [rdi + rcx * 8 + 8]
+        mov rdx, [rsp + 16]
+        cmp rcx, [rdx]
+        jae 3f
+        mov rdi, [rdx + rcx * 8 + 8]
         mov rsi, [rsp + 24]
         dec rsi
         call 열베낌
         mov rdx, [rsp + 8]
         mov rcx, [rsp]
         mov [rdx + rcx * 8 + 8], rax
-        inc rcx
-        mov [rsp], rcx
-        cmp rcx, [rdx]
-        jb 2b
-        pop rcx
+        inc qword ptr [rsp]
+        jmp 2b
+3:      pop rcx
         pop rax
         add rsp, 16
-3:      ret
+        jmp 상자에
 
 # rdi = 글 → 바이트마다 한 칸인 열
 바이트열:
@@ -1607,14 +1743,14 @@ _start:
         pop rsi
         mov [rax], rcx
         test rcx, rcx
-        jz 2f
+        jz 상자에
         xor edx, edx
 1:      movzx r8d, byte ptr [rsi + rdx + 8]
         mov [rax + rdx * 8 + 8], r8
         inc rdx
         cmp rdx, rcx
         jb 1b
-2:      ret
+        jmp 상자에
 
 # ======== 멈춘 까닭 알리기 ========
 
@@ -1815,14 +1951,16 @@ _start:
         말 까닭9, "쓸 수 없는 파일이다"
         말 까닭10, "열리지 않은 파일이다"
         말 까닭11, "집 밖을 건드렸다"
+        말 까닭12, "각각으로 도는 동안 열이 짧아졌다"
         말 까닭16, "글자 번호가 벗어났다"
         말 까닭17, "수로 바꿀 수 없는 글이다"
         말 까닭18, "그런 번호의 글자는 없다"
         말 까닭19, "입력이 끝나 더 읽을 줄이 없다"
         말 까닭20, "깨진 글자다. UTF-8 로 적은 글이 아니다"
         말 까닭21, "글자르기의 끝이 시작보다 앞이다"
+        말 까닭22, "빈 열에서는 뺄 것이 없다"
 
         .balign 8
 까닭표: .quad 까닭11, 까닭1, 까닭2, 까닭3, 까닭4, 까닭5, 까닭6, 까닭7
-        .quad 까닭8, 까닭9, 까닭10, 까닭11, 까닭11, 까닭11, 까닭11, 까닭11
-        .quad 까닭16, 까닭17, 까닭18, 까닭19, 까닭20, 까닭21
+        .quad 까닭8, 까닭9, 까닭10, 까닭11, 까닭12, 까닭11, 까닭11, 까닭11
+        .quad 까닭16, 까닭17, 까닭18, 까닭19, 까닭20, 까닭21, 까닭22

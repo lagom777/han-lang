@@ -377,7 +377,7 @@ _start:
         call 얇생신
         movzx eax, byte ptr [r15 + r11]
         inc r11
-        cmp eax, 43
+        cmp eax, 44
         ja 깨짐
         lea rcx, [rip + 낳기타]
         call qword ptr [rcx + rax * 8]
@@ -542,7 +542,7 @@ _start:
         .quad e10,e11,e12,e13,e14,e15,e16,e17,e18,e19
         .quad e20,e21,e22,e23,e24,e25,e26,e27,e28,e29
         .quad e30,e31,e32,e33,e34,e35,e36,e37,e38,e39
-        .quad e40,깨짐,e42,e43
+        .quad e40,깨짐,e42,e43,e44
 
 # ---- 0 끝 ----
 e0:
@@ -1451,23 +1451,30 @@ e36:
         끝
         ret
 
-# ---- 37~40 열: [길이][칸 × 길이] 의 주소 ----
+# ---- 37~40·44 열: 값은 상자의 주소, 상자에는 몸 [길이][칸 × 길이] 의 주소가 들었다 ----
 # 열인지는 묶기가 이미 살폈다. 여기서는 번호만 본다
 e37:
         call 내림
         mov edi, 표_열만들기
         call 손부름
         jmp 올림
-# rax = 열, rcx = 번호. 부호 없이 견주므로 음수 번호도 함께 걸린다. rsi = 길이 — 알림이 읽는다
+# rax = 열, rcx = 번호, r8d = 벗어났을 때의 까닭 → rax = 몸. 부호 없이 견주므로 음수 번호도 함께 걸린다.
+# rsi = 길이 — 알림이 읽는다
 열살핌:
         내
+        mov rax, [rax]
         mov rsi, [rax]
         cmp rcx, rsi
+        .byte 0x0f, 크거나같
         끝
-        함정 크거나같, 까닭_열번호
-        ret
+        mov edi, r8d
+        jmp 함정자리
+e44:                                    # 각각이 차례로 읽는다. 번호가 벗어나면 도는 동안 짧아진 것이다
+        mov r8d, 까닭_짧아짐
+        jmp 1f
 e38:
-        내
+        mov r8d, 까닭_열번호
+1:      내
         dec r13
         mov rcx, [r15 + r13 * 8]
         mov rax, [r15 + r13 * 8 - 8]
@@ -1479,6 +1486,7 @@ e38:
         끝
         ret
 e39:
+        mov r8d, 까닭_열번호
         내
         sub r13, 3
         mov rdi, [r15 + r13 * 8 + 16]
@@ -1493,6 +1501,7 @@ e39:
 e40:
         내
         mov rax, [r15 + r13 * 8 - 8]
+        mov rax, [rax]
         mov rax, [rax]
         mov [r15 + r13 * 8 - 8], rax
         끝
