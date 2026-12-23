@@ -64,6 +64,8 @@
         손 열빼기,     1, 1             # 36 맨 끝
         손 열자리빼기, 2, 1             # 37
         손 열끼우기,   3, 0             # 38
+        손 수열찾기,   2, 1             # 39
+        손 글열찾기,   2, 1             # 40
 
 _start:
         # 빈 칸을 얻는다. 건드린 쪽만 실제로 쓴다
@@ -1652,6 +1654,38 @@ _start:
         rep movsq
         cld
         mov [rdx], r11
+        ret
+
+# rdi = 열, rsi = 찾을 수 → 처음 나오는 번호, 없으면 -1
+수열찾기:
+        mov rdi, [rdi]
+        mov rcx, [rdi]
+        xor eax, eax
+1:      cmp rax, rcx
+        jae 2f
+        cmp [rdi + rax * 8 + 8], rsi
+        je 3f
+        inc rax
+        jmp 1b
+2:      mov rax, -1
+3:      ret
+
+# rdi = 글을 담은 열, rsi = 찾을 글 → 처음 나오는 번호, 없으면 -1
+글열찾기:
+        mov r11, [rdi]
+        mov r14, rsi
+        xor r12d, r12d
+1:      cmp r12, [r11]
+        jae 2f
+        mov rdi, [r11 + r12 * 8 + 8]
+        mov rsi, r14
+        call 글같다
+        test eax, eax
+        jnz 3f
+        inc r12
+        jmp 1b
+2:      mov r12, -1
+3:      mov rax, r12
         ret
 
 # rsi = 번호, rcx = 길이
