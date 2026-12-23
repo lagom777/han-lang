@@ -395,8 +395,10 @@ _start:
         mov qword ptr [못찾은], -1
         mov r12, BITS
         mov r14, OBJ + 8
+        xor eax, eax
         mov r11, [꼭대기]
         sub r11, r14
+        cmovb r11, rax                  # 터가 아직 비었다: 첫 덩이가 첫 한도보다 크면 여기로 온다
         mov r8, MARKS
         mov rsi, rsp
         mov rdi, [처음더미]
