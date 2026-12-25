@@ -66,6 +66,11 @@
         손 열끼우기,   3, 0             # 38
         손 수열찾기,   2, 1             # 39
         손 글열찾기,   2, 1             # 40
+        손 수열정렬,   1, 0             # 41
+        손 글열정렬,   1, 0             # 42
+        손 열뒤집기,   1, 0             # 43
+        손 수열차례,   1, 1             # 44
+        손 글열차례,   1, 1             # 45
 
 _start:
         # 빈 칸을 얻는다. 건드린 쪽만 실제로 쓴다
@@ -340,31 +345,50 @@ _start:
         mov [틈끝], rax
 2:      ret
 
-# 치워서 생긴 빈 덩이 가운데 맞는 것을 틈으로 삼는다. 없으면 CF=1
+# 치워서 생긴 빈 덩이 가운데 맨 앞의 맞는 것을 틈으로 삼는다. 없으면 CF=1
 사슬에서:
         cmp rdi, [못찾은]               # 이만한 것은 없다고 이미 알면 다시 훑지 않는다
         jae 5f
         mov r8d, 빈사슬                 # 이 고리를 가리키는 자리
+        cmp rdi, 256
+        ja 6f
+        # 작은 것: 안 맞는 틈을 버리고 지나간다. 다음에 치울 때 다시 모인다. 같은 틈을 두 번 안 본다
 1:      mov rax, [r8]
         test rax, rax
         jz 3f
-        mov rcx, [rax]
+        lea rdx, [rax + 8]
+        cmp rdx, [찾던곳]               # 큰 것을 찾던 데가 떼어 낼 것의 고리면 맨 앞으로 물린다
+        jne 2f
+        mov [찾던곳], r8
+2:      mov rcx, [rax]
         and rcx, -16
-        cmp rcx, rdi
-        jae 4f
-        cmp rdi, 256                    # 작은 것을 찾을 때는 안 맞는 틈을 버리고 지나간다.
-        ja 2f                           # 다음에 치울 때 다시 모인다. 같은 틈을 두 번 안 본다
-        mov rdx, [rax + 8]
+        mov rdx, [rdx]
         mov [r8], rdx
-        jmp 1b
-2:      lea r8, [rax + 8]
-        jmp 1b
+        cmp rcx, rdi
+        jb 1b
+        jmp 4f
 3:      mov [못찾은], rdi
 5:      stc
         ret
-4:      mov rdx, [rax + 8]
+        # 큰 것: 작은 틈은 작은 것들에게 남겨 두고 지나간다. 지난번보다 작지 않은 것을 찾으면 지난번에 찾은 데서
+        # 이어 찾는다. 그 앞에는 맞는 것이 없다
+6:      cmp rdi, [찾던것]
+        jb 7f
+        mov r8, [찾던곳]
+7:      mov rax, [r8]
+        test rax, rax
+        jz 3b
+        mov rcx, [rax]
+        and rcx, -16
+        cmp rcx, rdi
+        jae 8f
+        lea r8, [rax + 8]
+        jmp 7b
+8:      mov [찾던것], rdi
+        mov [찾던곳], r8
+        mov rdx, [rax + 8]
         mov [r8], rdx
-        mov [틈], rax
+4:      mov [틈], rax
         add rcx, rax
         mov [틈끝], rcx
         clc
@@ -472,6 +496,8 @@ _start:
         jz 8f
         call 맺기
 8:      mov qword ptr [r8], 0
+        mov qword ptr [찾던것], 0       # 사슬이 새것이다. 큰 것은 맨 앞에서부터 찾는다
+        mov qword ptr [찾던곳], 빈사슬
         mov [산것], rbx
         # 산 것의 두 배까지는 안 치우고 쓴다
         lea rax, [rbx + rbx]
@@ -1687,6 +1713,397 @@ _start:
 2:      mov r12, -1
 3:      mov rax, r12
         ret
+
+# ---- 차례로 세우기 ----
+
+# rdi = 수를 담은 열. 작은 수부터 세운다.
+# 먼저 앞에서부터 한 칸씩 제자리에 끼운다. 짧은 열과 거의 다 선 열은 이것으로 끝난다. 긴 열에서 미는 칸이
+# 많아지면 그만두고 바이트마다 나누어 담는다
+수열정렬:
+        손머리
+        mov rsi, [rdi]
+        mov rcx, [rsi]
+        lea r12, [rcx + rcx]            # 이만큼까지는 민다
+        mov eax, 짧은열 * 짧은열        # 짧으면 끝까지
+        cmp rcx, 짧은열
+        cmovbe r12, rax
+        mov r8d, 1
+1:      cmp r8, rcx
+        jae 4f
+        mov rax, [rsi + r8 * 8 + 8]
+        mov rdx, r8
+2:      mov r11, [rsi + rdx * 8]        # 바로 앞 칸
+        cmp r11, rax
+        jle 3f
+        mov [rsi + rdx * 8 + 8], r11
+        dec rdx
+        jnz 2b
+3:      mov [rsi + rdx * 8 + 8], rax
+        add r12, rdx
+        sub r12, r8
+        lea r8, [r8 + 1]
+        jns 1b
+
+        push rdi
+        mov esi, [rsi - 8]
+        and esi, 2
+        lea rdi, [rcx * 8]
+        call 새것                       # 옮겨 담을 몸
+        mov rdi, [rsp]
+        mov r8, [rdi]
+        mov r12, [r8]
+        mov [rax], r12
+        shl r12, 3
+        add r8, 8
+        lea r11, [rax + 8]
+        push rbx
+        mov esi, 8
+        call 나누어담기
+        pop rbx
+        pop rdi
+        sub r8, 8                       # 마지막에 담은 몸이 이 열의 몸이다
+        mov [rdi], r8
+4:      ret
+
+# 여덟 바이트 수로 시작하는 칸들을 작은 것부터 세운다. 맨 아래 바이트부터 차례로, 그 바이트가 같은 것끼리 나누어
+# 담는다. 같은 것끼리는 있던 차례 그대로이므로 여덟 번이면 어떤 수든 선다.
+# r8 = 칸들, r12 = 모두 몇 바이트, r11 = 그만한 빈 자리, rsi = 칸의 크기: 8 부호 있는 수 · 16 짝(부호 없는 열쇠)
+#   → r8 = 다 선 칸들. 두 자리 가운데 하나다. r12·rsi 말고는 rbx 까지 버린다
+나누어담기:
+        mov rdx, [r8]
+        xor r14d, r14d                  # 첫 칸과 다른 칸이 있는 비트들. 모두 같은 바이트는 건너뛴다
+        xor ecx, ecx
+1:      mov rax, [r8 + rcx]
+        xor rax, rdx
+        or r14, rax
+        add rcx, rsi
+        cmp rcx, r12
+        jb 1b
+        xor ebx, ebx                    # 몇째 바이트
+2:      test r14b, r14b
+        jz 7f
+        mov edi, 바이트셈
+        xor eax, eax
+        mov ecx, 256
+        rep stosq
+        lea rcx, [r8 + r12]
+        mov rdx, r8
+3:      movzx eax, byte ptr [rdx + rbx]
+        inc qword ptr [바이트셈 + rax * 8]
+        add rdx, rsi
+        cmp rdx, rcx
+        jb 3b
+        # 몇 개인지를 어디부터 담을지로 바꾼다. 부호 있는 수의 맨 위 바이트는 0x80 이 가장 작다
+        xor eax, eax
+        lea edx, [rbx + rsi]
+        cmp edx, 7 + 8
+        sete al
+        shl eax, 7
+        mov rdi, r11
+        mov ecx, 256
+4:      mov rdx, [바이트셈 + rax * 8]
+        mov [바이트셈 + rax * 8], rdi
+        imul rdx, rsi
+        add rdi, rdx
+        inc al
+        dec ecx
+        jnz 4b
+        lea rcx, [r8 + r12]
+5:      movzx eax, byte ptr [r8 + rbx]
+        mov rdi, [바이트셈 + rax * 8]
+        mov rdx, [r8]
+        mov [rdi], rdx
+        cmp esi, 8
+        je 6f
+        mov rdx, [r8 + 8]
+        mov [rdi + 8], rdx
+6:      add rdi, rsi
+        mov [바이트셈 + rax * 8], rdi
+        add r8, rsi
+        cmp r8, rcx
+        jb 5b
+        sub r8, r12
+        xchg r8, r11
+7:      inc ebx
+        shr r14, 8
+        jnz 2b
+        ret
+
+# rdi = 글을 담은 열. 가나다순으로 세운다
+글열정렬:
+        손머리
+        mov edx, 2
+        call 짝세우기
+1:      dec rcx
+        js 2f
+        mov rax, [rsi + 8]
+        mov [r8], rax
+        add rsi, 16
+        add r8, 8
+        jmp 1b
+2:      ret
+
+# rdi = 열 → 작은 것부터 세면 몇 번 칸들인지, 그 번호들을 담은 새 열. 같은 것은 번호가 작은 쪽이 앞이다
+수열차례:
+        xor edx, edx
+        jmp 1f
+글열차례:
+        mov edx, 1
+1:      손머리
+        push rdi
+        push rdx
+        mov rdi, [rdi]
+        mov rdi, [rdi]
+        push rdi
+        shl rdi, 3
+        xor esi, esi
+        call 새것
+        pop rcx
+        mov [rax], rcx
+        call 상자에
+        pop rdx
+        pop rdi
+        push rax
+        call 짝세우기
+        pop rax
+        mov rdi, [rax]
+2:      dec rcx
+        js 3f
+        mov rdx, [rsi + 8]
+        sub rdx, r8
+        shr rdx, 3
+        add rdi, 8
+        mov [rdi], rdx
+        add rsi, 16
+        jmp 2b
+3:      ret
+
+# 칸마다 (열쇠, 딸린 것) 한 짝을 지어 열쇠의 차례로 세운다. 열쇠는 부호 없이 견주면 차례가 되는 여덟 바이트다.
+# rdi = 열, edx = 0 수(딸린 것은 칸의 주소) · 1 글(칸의 주소) · 2 글(그 글)
+#   → rsi = 선 짝들, rcx = 몇 짝, r8 = 열의 첫 칸
+짝세우기:
+        push rdx
+        push rdi
+        mov rdi, [rdi]
+        mov rdi, [rdi]
+        shl rdi, 5                      # 짝은 열여섯 바이트. 합칠 자리까지 두 벌
+        xor esi, esi
+        call 새것
+        pop rdi
+        pop rdx
+        mov r8, [rdi]
+        mov rcx, [r8]
+        add r8, 8
+        push rcx
+        push r8
+        push rbx
+        push rbp
+        push r9
+        push r10
+        push r13
+        push r15
+        mov [딸린것], edx
+        mov rbp, rcx
+        shl rbp, 4                      # 첫 벌에서 둘째 벌까지
+        lea r12, [rax + 8]
+        lea r13, [r12 + rbp]
+        mov rdi, r12
+1:      cmp rdi, r13
+        jae 3f
+        mov rax, [r8]
+        cmp edx, 2
+        je 2f
+        btc rax, 63                     # 수는 부호를 뒤집으면 열쇠다. 글의 열쇠는 글세우기가 적는다
+        mov [rdi], rax
+        mov rax, r8
+2:      mov [rdi + 8], rax
+        add rdi, 16
+        add r8, 8
+        jmp 1b
+3:      test edx, edx
+        jnz 4f
+        call 열쇠세우기
+        jmp 5f
+4:      xor edx, edx
+        call 글세우기
+5:      mov rsi, r13
+        sub rsi, rbp
+        pop r15
+        pop r13
+        pop r10
+        pop r9
+        pop rbp
+        pop rbx
+        pop r8
+        pop rcx
+        ret
+
+# 짝들 [r12, r13) 을 딸린 글의 차례로 세운다. rdx = 모두 같다고 이미 아는 앞쪽 바이트 수. r13·rbp 를 지킨다.
+# 열쇠는 그다음 일곱 바이트(모자라면 0)와 남은 길이(일곱을 넘으면 8)다. 열쇠가 같은데 남은 것이 있으면
+# 그것들끼리 다음 일곱 바이트로 다시 세운다. 그래서 견줄 때마다 글을 찾아가지 않는다
+글세우기:
+        mov rdi, r12
+1:      cmp rdi, r13
+        jae 5f
+        mov rsi, [rdi + 8]
+        cmp dword ptr [딸린것], 2
+        je 2f
+        mov rsi, [rsi]
+2:      mov rcx, [rsi]
+        mov r8, rcx
+        sub r8, rdx
+        cmp r8, 8
+        jb 3f
+        mov rax, [rsi + rdx + 8]
+        bswap rax
+        mov r8d, 8
+        jmp 4f
+3:      mov rax, [rsi + rcx]            # 글의 맨 끝 여덟 바이트. 그보다 짧은 글이면 길이 칸의 0 이 섞인다
+        bswap rax
+        lea ecx, [r8 * 8]
+        neg ecx
+        shl rax, cl                     # 남은 것만 위로 민다
+4:      mov al, r8b
+        mov [rdi], rax
+        add rdi, 16
+        jmp 1b
+5:      push rdx
+        call 열쇠세우기
+        pop rdx
+6:      cmp r12, r13
+        jae 10f
+        mov rax, [r12]
+        mov rdi, r12
+7:      add rdi, 16
+        cmp rdi, r13
+        jae 8f
+        cmp [rdi], rax
+        je 7b
+8:      # 열쇠가 같은 무리 [r12, rdi)
+        cmp al, 8                       # 남은 것이 없으면 똑같은 글들이다
+        jne 9f
+        lea rcx, [r12 + 16]
+        cmp rdi, rcx
+        je 9f
+        add rdx, 7
+        cmp rdi, r13
+        je 글세우기                     # 마지막 무리는 되부르지 않고 이어서 한다
+        push rdx
+        push r13
+        push rdi
+        mov r13, rdi
+        call 글세우기
+        pop rdi
+        pop r13
+        pop rdx
+        sub rdx, 7
+9:      mov r12, rdi
+        jmp 6b
+10:     ret
+
+# 짝들 [r12, r13) 을 열쇠의 차례로 세운다. 열쇠가 같으면 있던 차례 그대로다. 많으면 나누어 담고, 적으면
+# 이미 선 짧은 줄 둘을 합쳐 긴 줄로 만들기를 되풀이한다. r12·r13·rbp 만 지킨다
+열쇠세우기:
+        mov rsi, r12
+1:      add rsi, 16                     # 벌써 차례대로면 할 일이 없다
+        cmp rsi, r13
+        jae 9f
+        mov rax, [rsi]
+        cmp rax, [rsi - 16]
+        jae 1b
+        lea r15, [r12 + rbp]            # 둘째 벌
+        mov r9, r13
+        sub r9, r12
+        cmp r9, 나눌짝 * 16
+        jb 10f
+        push r12
+        mov r8, r12
+        mov r11, r15
+        mov r12, r9
+        mov esi, 16
+        call 나누어담기
+        mov rdx, r12
+        pop r12
+        mov r14, r8
+        jmp 11f
+10:     mov r14, r12                    # r14 에서 r15 로 합친다
+        mov r8d, 16                     # 이미 선 줄의 길이
+2:      xor edx, edx
+        mov rbx, r15
+3:      lea rsi, [r14 + rdx]            # 줄 [rsi, r10) 과 바로 뒤의 줄 [rdi, r11)
+        add rdx, r8
+        cmp rdx, r9
+        cmova rdx, r9
+        lea rdi, [r14 + rdx]
+        mov r10, rdi
+        add rdx, r8
+        cmp rdx, r9
+        cmova rdx, r9
+        lea r11, [r14 + rdx]
+        cmp rdi, r11
+        jae 6f
+        mov rax, [rdi]                  # 뒷줄의 처음이 앞줄의 끝보다 작지 않으면 그대로 이으면 된다
+        cmp rax, [rdi - 16]
+        jb 4f
+        mov r10, r11
+        jmp 6f
+4:      mov rax, [rdi]                  # 작은 쪽을 옮긴다. 어느 쪽일지 짐작할 수 없으므로 점프하지 않는다
+        mov rcx, rsi
+        cmp rax, [rsi]
+        cmovb rcx, rdi
+        movaps xmm0, [rcx]
+        movaps [rbx], xmm0
+        setb cl
+        movzx ecx, cl
+        shl ecx, 4
+        add rdi, rcx
+        xor ecx, 16
+        add rsi, rcx
+        add rbx, 16
+        cmp rsi, r10
+        jae 5f
+        cmp rdi, r11
+        jb 4b
+        jmp 6f
+5:      mov rsi, rdi                    # 한 줄이 끝났다. 남은 줄은 그대로 옮긴다
+        mov r10, r11
+6:      cmp rsi, r10
+        jae 7f
+        movaps xmm0, [rsi]
+        movaps [rbx], xmm0
+        add rsi, 16
+        add rbx, 16
+        jmp 6b
+7:      cmp rdx, r9
+        jb 3b
+        xchg r14, r15
+        add r8, r8
+        cmp r8, r9
+        jb 2b
+11:     cmp r14, r12
+        je 9f
+8:      movaps xmm0, [r14 + rdx - 16]   # 둘째 벌에서 끝났으면 제자리로 옮긴다
+        movaps [r12 + rdx - 16], xmm0
+        sub rdx, 16
+        jnz 8b
+9:      ret
+
+# rdi = 열. 앞뒤를 뒤집는다
+열뒤집기:
+        mov rsi, [rdi]
+        mov rcx, [rsi]
+        lea rdi, [rsi + rcx * 8]        # 맨 끝 칸
+        add rsi, 8
+1:      cmp rsi, rdi
+        jae 2f
+        mov rax, [rsi]
+        mov rdx, [rdi]
+        mov [rsi], rdx
+        mov [rdi], rax
+        add rsi, 8
+        sub rdi, 8
+        jmp 1b
+2:      ret
 
 # rsi = 번호, rcx = 길이
 열번호오류:
