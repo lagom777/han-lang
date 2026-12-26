@@ -1545,8 +1545,11 @@ e43:
         movzx ecx, byte ptr [r15 + r11]
         inc r11
         lea eax, [rcx - 1]
-        cmp eax, 칸손 - 1
+        cmp eax, 손수
         jae 깨짐
+        lea eax, [rcx - 칸손]
+        cmp eax, 1
+        jbe 깨짐
 # ecx = 손 번호
 손내기:
         lea rax, [rip + 뼈물 + 표_손]
@@ -1590,7 +1593,7 @@ e45:
         movzx r8d, byte ptr [r15 + r11 + 1]
         add r11, 2
         lea eax, [r8 - 칸손]
-        cmp eax, 손수 - 칸손
+        cmp eax, 1
         ja 깨짐
         내
         dec r13

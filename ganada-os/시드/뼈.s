@@ -74,6 +74,9 @@
         손 열자르기,   3, 1             # 46
         손 글잇대기,   2, 0             # 47  이름 += 글
         손 수잇대기,   2, 0             # 48  이름 += 수
+        손 무작위수,   2, 1             # 49
+        손 무작위하나, 1, 1             # 50
+        손 열섞기,     1, 0             # 51
 
 _start:
         # 빈 칸을 얻는다. 건드린 쪽만 실제로 쓴다
@@ -2363,6 +2366,100 @@ _start:
         jb 1b
         jmp 상자에
 
+# ======== 무작위 ========
+
+# → rax = 64비트. 어떤 값이든 똑같이 잘 나온다. 운영체제가 모은 것을 한 번에 4KB 씩 받아 두고 여덟 바이트씩 쓴다.
+# rcx·rdx 를 버린다
+무작위비트:
+        mov rcx, [무작위남은]
+        sub rcx, 8
+        jb 1f
+        mov [무작위남은], rcx
+        mov rax, [무작위칸 + rcx]
+        ret
+1:      push rdi
+        push rsi
+        push r11
+        mov edi, 무작위칸
+        mov esi, 무작위크기
+        xor edx, edx
+        mov eax, 318                    # getrandom
+        syscall
+        pop r11
+        pop rsi
+        pop rdi
+        and rax, -8                     # 덜 주면 준 만큼만 쓴다
+        mov [무작위남은], rax
+        jg 무작위비트
+        mov edi, 까닭_무작위
+        jmp 손오류
+
+# rsi = 몇 가지(0 이면 2의 64제곱) → rax = 0 부터 그 앞까지에서 하나. rcx·rdx·r8 을 버린다
+무작위번호:
+        call 무작위비트
+        test rsi, rsi
+        jz 2f
+        mul rsi                         # 위쪽 64비트가 번호다
+        cmp rax, rsi
+        jae 1f
+        # 2의 64제곱이 몇 가지로 나누어떨어지지 않으면 어떤 번호는 한 번 더 나온다. 그 몫만큼은 버리고 다시 뽑는다
+        mov r8, rax
+        mov rcx, rdx
+        mov rax, rsi
+        neg rax
+        xor edx, edx
+        div rsi
+        cmp r8, rdx
+        mov rdx, rcx
+        jb 무작위번호
+1:      mov rax, rdx
+2:      ret
+
+# rdi = 작은 수, rsi = 큰 수 → 그 사이의 수 하나. 두 끝도 나온다
+무작위수:
+        손머리
+        cmp rsi, rdi
+        jl 1f
+        sub rsi, rdi
+        inc rsi
+        call 무작위번호
+        add rax, rdi
+        ret
+1:      mov r12, rdi
+        mov r13, rsi
+        mov edi, 까닭_뽑을범위
+        jmp 손오류
+
+# rdi = 열 → 든 것 하나. 열은 그대로다
+무작위하나:
+        손머리
+        mov rdi, [rdi]
+        mov rsi, [rdi]
+        test rsi, rsi
+        jz 1f
+        call 무작위번호
+        mov rax, [rdi + rax * 8 + 8]
+        ret
+1:      mov edi, 까닭_빈열
+        jmp 손오류
+
+# rdi = 열. 차례를 마구 바꾼다. 맨 끝 칸부터 하나씩, 그 칸까지에서 하나를 골라 맞바꾼다: 어떤 차례든 똑같이 잘 나온다
+열섞기:
+        손머리
+        mov rdi, [rdi]
+        mov r12, [rdi]
+1:      cmp r12, 2
+        jb 2f
+        mov rsi, r12
+        call 무작위번호
+        mov rcx, [rdi + rax * 8 + 8]
+        mov rdx, [rdi + r12 * 8]
+        mov [rdi + rax * 8 + 8], rdx
+        mov [rdi + r12 * 8], rcx
+        dec r12
+        jmp 1b
+2:      ret
+
 # ======== 멈춘 까닭 알리기 ========
 
 자리오류:
@@ -2447,6 +2544,8 @@ _start:
         je 2f
         lea rsi, [rip + 말시작]
         lea r11, [rip + 말끝]
+        cmp ebp, 까닭_뽑을범위
+        je 2f
         cmp ebp, 까닭_거꾸로
         jne 3f
 2:      call 붙임
@@ -2569,9 +2668,11 @@ _start:
         말 까닭19, "입력이 끝나 더 읽을 줄이 없다"
         말 까닭20, "깨진 글자다. UTF-8 로 적은 글이 아니다"
         말 까닭21, "자르는 끝이 시작보다 앞이다"
-        말 까닭22, "빈 열에서는 뺄 것이 없다"
+        말 까닭22, "빈 열에서는 꺼낼 것이 없다"
+        말 까닭23, "무작위로 뽑을 범위가 거꾸로다"
+        말 까닭24, "무작위 수를 얻을 수 없다"
 
         .balign 8
 까닭표: .quad 까닭11, 까닭1, 까닭2, 까닭3, 까닭4, 까닭5, 까닭6, 까닭7
         .quad 까닭8, 까닭9, 까닭10, 까닭11, 까닭12, 까닭11, 까닭11, 까닭11
-        .quad 까닭16, 까닭17, 까닭18, 까닭19, 까닭20, 까닭21, 까닭22
+        .quad 까닭16, 까닭17, 까닭18, 까닭19, 까닭20, 까닭21, 까닭22, 까닭23, 까닭24
