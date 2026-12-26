@@ -226,11 +226,16 @@ _start:
         je 건너글
         cmp eax, 43
         je 건너1
+        cmp eax, 45
+        je 건너2
+        cmp eax, 46
+        je 건너1
         ret
 건너8:  add r11, 8
         ret
 건너4:  add r11, 4
         ret
+건너2:  inc r11
 건너1:  inc r11
         ret
 건너글: mov ecx, [r15 + r11]
@@ -338,6 +343,8 @@ _start:
 3:      cmp r11, r13
         jae 5f
         movzx eax, byte ptr [r15 + r11]
+        cmp eax, 45                     # 45·46 은 이름 칸의 주소가 있어야 한다
+        jae 6f
         cmp eax, 12
         je 4f
         cmp eax, 13
@@ -377,7 +384,7 @@ _start:
         call 얇생신
         movzx eax, byte ptr [r15 + r11]
         inc r11
-        cmp eax, 44
+        cmp eax, 46
         ja 깨짐
         lea rcx, [rip + 낳기타]
         call qword ptr [rcx + rax * 8]
@@ -542,7 +549,7 @@ _start:
         .quad e10,e11,e12,e13,e14,e15,e16,e17,e18,e19
         .quad e20,e21,e22,e23,e24,e25,e26,e27,e28,e29
         .quad e30,e31,e32,e33,e34,e35,e36,e37,e38,e39
-        .quad e40,깨짐,e42,e43,e44
+        .quad e40,깨짐,e42,e43,e44,e45,e46
 
 # ---- 0 끝 ----
 e0:
@@ -1538,7 +1545,7 @@ e43:
         movzx ecx, byte ptr [r15 + r11]
         inc r11
         lea eax, [rcx - 1]
-        cmp eax, 손수
+        cmp eax, 칸손 - 1
         jae 깨짐
 # ecx = 손 번호
 손내기:
@@ -1575,6 +1582,41 @@ e43:
         call 상대32
         test r10d, 16
         jnz 올림
+        ret
+
+# ---- 45 이어넣기: 꼭대기의 것을 이름에 든 글 뒤에 잇는다. 손은 이름 칸의 주소를 받는다 ----
+e45:
+        movzx ecx, byte ptr [r15 + r11]
+        movzx r8d, byte ptr [r15 + r11 + 1]
+        add r11, 2
+        lea eax, [r8 - 칸손]
+        cmp eax, 손수 - 칸손
+        ja 깨짐
+        내
+        dec r13
+        mov rsi, [r15 + r13 * 8]
+        lea rdi, [rbx + rbp * 8 + 구멍]
+        끝
+        칸메움
+        내
+        .byte 0xe8
+        끝
+        lea rax, [rip + 뼈물 + 표_손]
+        mov edi, [rax + r8 * 8]
+        jmp 상대32
+
+# ---- 46 넘김: 이름에 든 글을 이제 다른 데서도 가리킨다. 주인표에서 지워 제자리에 잇지 못하게 한다 ----
+e46:
+        movzx ecx, byte ptr [r15 + r11]
+        inc r11
+        내
+        lea eax, [rbp + 구멍]
+        끝
+        mov [r14 + r12 - 4], ecx
+        내
+        and eax, 주인수 - 1
+        mov qword ptr [주인표 + rax * 8], 0
+        끝
         ret
 
 # ======== 마무리 ========

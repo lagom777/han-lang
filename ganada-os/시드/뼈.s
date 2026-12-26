@@ -72,6 +72,8 @@
         손 수열차례,   1, 1             # 44
         손 글열차례,   1, 1             # 45
         손 열자르기,   3, 1             # 46
+        손 글잇대기,   2, 0             # 47  이름 += 글
+        손 수잇대기,   2, 0             # 48  이름 += 수
 
 _start:
         # 빈 칸을 얻는다. 건드린 쪽만 실제로 쓴다
@@ -461,6 +463,18 @@ _start:
 10:     add r8d, 64
         dec ecx
         jnz 9b
+        # 치울 글은 주인표에서도 지운다
+        mov r8d, 주인표
+        mov ecx, 주인수
+11:     mov rax, [r8]
+        test rax, rax
+        jz 12f
+        test byte ptr [rax - 8], 1
+        jnz 12f
+        mov qword ptr [r8], 0
+12:     add r8d, 8
+        dec ecx
+        jnz 11b
 
         # 쓸기: 덩이를 차례로 밟는다. rdx = 이어진 빈 덩이의 처음
         lea rsi, [r14 - 8]
@@ -659,6 +673,117 @@ _start:
         mov rcx, [rdx]
         lea rsi, [rdx + 8]
         rep movsb
+        ret
+
+# ---- 이름에 든 글 뒤에 잇기 ----
+# 이름 += 을 되풀이할 때마다 옛 글을 새 글로 옮겨 적으면 길이의 제곱이 걸린다. 그런데 여기서 새로 지은 글은 그
+# 이름만 가리킨다. 다른 데로 넘어가기 전까지는 그 자리에서 늘려도 볼 사람이 없다. 그런 글을 주인표에 적어 둔다.
+# 이름을 다른 데로 넘기는 자리마다 낳은 기계어가 먼저 주인표에서 지운다(숫자열 46). 그 뒤에 이으면 새로 짓는다
+
+# rdi = 이름 칸, rsi = 이을 글
+글잇대기:
+        손머리
+        mov r11, [rsi]
+        test r11, r11
+        jz 1f
+        mov rax, [rdi]
+        cmp qword ptr [rax], 0
+        jne 잇대기
+        mov [rdi], rsi                  # 빈 글 뒤에 이으면 그 글 그대로다
+1:      ret
+# rdi = 이름 칸, rsi = 이을 수
+수잇대기:
+        손머리
+        push rdi
+        mov rax, rsi
+        call 임시수
+        pop rdi
+        mov esi, 임시글
+        mov r11, [rsi]
+        mov rax, [rdi]
+# rdi = 이름 칸, rax = 거기 든 글, rsi = 이을 글, r11 = 이을 바이트(0 이 아니다)
+잇대기:
+        mov r8, [rax]
+        lea r12, [r8 + r11]             # 이은 뒤의 바이트
+        mov ecx, edi
+        sub ecx, LOCALS
+        and ecx, 주인수 * 8 - 1
+        lea rdx, [r12 + 1]              # 처음에는 꼭 맞게 짓는다. 한 번만 잇고 마는 글이 많다
+        cmp [주인표 + rcx], rax
+        jne 1f
+        mov r14, [rax - 8]
+        and r14, -16
+        lea rdx, [r12 + 17]             # 머리 8 + 길이 8 + 줄바꿈 1
+        cmp rdx, r14
+        jbe 2f
+        lea rdx, [r12 + r12 + 1]        # 또 잇는다. 다음부터는 제자리에 이을 만큼 넉넉히
+1:      push rdi
+        push rsi
+        push rcx
+        push r11
+        push r12
+        mov rdi, rdx
+        xor esi, esi
+        call 새것
+        pop r12
+        pop r11
+        pop rcx
+        pop rsi
+        pop rdi
+        mov [주인표 + rcx], rax
+        mov r8, [rdi]                   # 옛 글. 누가 아직 볼지 모르므로 건드리지 않는다
+        mov [rdi], rax
+        mov [rax], r12
+        lea rdi, [rax + 8]
+        mov rdx, rsi
+        mov rcx, [r8]
+        lea rsi, [r8 + 8]
+        rep movsb
+        lea rsi, [rdx + 8]
+        mov rcx, r11
+        rep movsb
+        mov byte ptr [rdi], 10
+        ret
+
+2:      # 제자리에. 글자를 세어 둔 셈칸이 있으면 늘어난 만큼 더한다. 앞쪽의 자리들은 그대로 맞다
+        mov edx, eax
+        shl edx, 2
+        and edx, (셈칸수 - 1) << 6      # 셈칸 과 같은 자리
+        cmp [셈표 + rdx], rax
+        jne 4f
+        cmp byte ptr [rsi + 8], -64
+        jge 3f
+        mov qword ptr [셈표 + rdx], 0   # 깨진 글: 앞 글자에 붙는 바이트로 시작한다. 다시 세게 한다
+        jmp 4f
+3:      push rax
+        push rsi
+        push rdx
+        add rsi, 8
+        mov rcx, r11
+        call 글자세기
+        pop rdx
+        add [셈표 + rdx + 8], rax
+        pop rsi
+        pop rax
+4:      mov [rax], r12
+        lea rdi, [rax + r8 + 8]
+        lea rcx, [r12 + 23]             # 여덟씩 적으면 일곱 바이트까지 넘칠 수 있다
+        cmp rcx, r14
+        ja 6f
+        cmp r11, 64
+        ja 6f
+5:      mov rdx, [rsi + 8]
+        mov [rdi], rdx
+        add rsi, 8
+        add rdi, 8
+        sub r11, 8
+        ja 5b
+        mov byte ptr [rax + r12 + 8], 10
+        ret
+6:      add rsi, 8
+        mov rcx, r11
+        rep movsb
+        mov byte ptr [rdi], 10
         ret
 
 # 되풀이. 수가 0 이거나 음수면 빈 글이다
