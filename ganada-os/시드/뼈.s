@@ -71,6 +71,7 @@
         손 열뒤집기,   1, 0             # 43
         손 수열차례,   1, 1             # 44
         손 글열차례,   1, 1             # 45
+        손 열자르기,   3, 1             # 46
 
 _start:
         # 빈 칸을 얻는다. 건드린 쪽만 실제로 쓴다
@@ -957,7 +958,7 @@ _start:
         mov rdx, rsi
         pop rsi
         cmp rsi, rdx
-        jl 1f
+        jl 거꾸로오류
         call 글자리
         jc 글번호오류
         push rdi
@@ -967,7 +968,9 @@ _start:
         call 글베낌
         pop rcx
         ret
-1:      mov r12, rdx                    # 알림이 "시작 r12, 끝 r13" 으로 읽는다
+# rdx = 시작, rsi = 끝
+거꾸로오류:
+        mov r12, rdx
         mov r13, rsi
         mov edi, 까닭_거꾸로
         jmp 손오류
@@ -1681,6 +1684,36 @@ _start:
         cld
         mov [rdx], r11
         ret
+
+# rdi = 열, rsi = 시작, rdx = 끝 → [시작, 끝) 칸들을 베껴 담은 새 열. 칸에 든 열까지 베끼지는 않는다
+열자르기:
+        손머리
+        mov r11, [rdi]
+        mov rcx, [r11]
+        cmp rsi, rcx
+        ja 열번호오류
+        xchg rsi, rdx
+        cmp rsi, rdx
+        jl 거꾸로오류
+        cmp rsi, rcx
+        ja 열번호오류
+        sub rsi, rdx                    # 몇 칸
+        push rdi
+        push rdx
+        push rsi
+        lea rdi, [rsi * 8]
+        mov esi, [r11 - 8]
+        and esi, 2
+        call 새것
+        pop rcx
+        pop rdx
+        pop rsi
+        mov rsi, [rsi]
+        lea rsi, [rsi + rdx * 8 + 8]
+        mov [rax], rcx
+        lea rdi, [rax + 8]
+        rep movsq
+        jmp 상자에
 
 # rdi = 열, rsi = 찾을 수 → 처음 나오는 번호, 없으면 -1
 수열찾기:
@@ -2410,7 +2443,7 @@ _start:
         말 까닭18, "그런 번호의 글자는 없다"
         말 까닭19, "입력이 끝나 더 읽을 줄이 없다"
         말 까닭20, "깨진 글자다. UTF-8 로 적은 글이 아니다"
-        말 까닭21, "글자르기의 끝이 시작보다 앞이다"
+        말 까닭21, "자르는 끝이 시작보다 앞이다"
         말 까닭22, "빈 열에서는 뺄 것이 없다"
 
         .balign 8
