@@ -77,6 +77,26 @@
         손 무작위수,   2, 1             # 49
         손 무작위하나, 1, 1             # 50
         손 열섞기,     1, 0             # 51
+        손 소수되기,   1, 1             # 52 수 → 소수
+        손 소수더하기, 2, 1             # 53 여기부터 다섯은 둘 다 소수다
+        손 소수빼기,   2, 1             # 54
+        손 소수곱하기, 2, 1             # 55
+        손 소수나누기, 2, 1             # 56
+        손 소수나머지, 2, 1             # 57
+        손 왼수더하기, 2, 1             # 58 여기부터 다섯은 왼쪽이 수, 오른쪽이 소수다
+        손 왼수빼기,   2, 1             # 59
+        손 왼수곱하기, 2, 1             # 60
+        손 왼수나누기, 2, 1             # 61
+        손 왼수나머지, 2, 1             # 62
+        손 왼수견줌,   2, 1             # 63 수와 소수: 크면 1 같으면 0 작으면 -1
+        손 소수글,     1, 1             # 64 소수 → 글
+        손 글소수,     2, 1             # 65 글 + 소수
+        손 소수잇글,   2, 1             # 66 소수 + 글
+        손 소수로,     1, 1             # 67 글 → 소수
+        손 소수인가,   1, 1             # 68
+        손 소수다듬기, 3, 1             # 69 소수를 그 자리까지: 0 버림 1 올림 2 반올림
+        손 소수정수,   2, 1             # 70 소수 → 수
+        손 열소수되기, 1, 1             # 71 수를 담은 열을 그 자리에서 소수를 담은 열로
 
 _start:
         # 빈 칸을 얻는다. 건드린 쪽만 실제로 쓴다
@@ -160,6 +180,34 @@ _start:
 
 # ======== 수 ========
 
+# rdi = 글 → rsi = 첫 숫자, rcx = 남은 바이트, r8d = 1 이면 음수. 앞뒤 빈칸은 본체만체한다. 없으면 9 로
+        .macro 수손질
+        mov rcx, [rdi]
+        lea rsi, [rdi + 8]
+1:      test rcx, rcx                   # 앞 빈칸
+        jz 9f
+        cmp byte ptr [rsi], ' '
+        ja 2f
+        inc rsi
+        dec rcx
+        jmp 1b
+2:      cmp byte ptr [rsi + rcx - 1], ' '       # 뒤 빈칸
+        ja 3f
+        dec rcx
+        jmp 2b
+3:      xor r8d, r8d                    # 1 = 음수
+        cmp byte ptr [rsi], '-'
+        jne 4f
+        inc r8d
+        jmp 5f
+4:      cmp byte ptr [rsi], '+'
+        jne 6f
+5:      inc rsi
+        dec rcx
+        jz 9f
+6:
+        .endm
+
 # rax 를 십진수로 찍고 줄을 바꾼다
 출력수:
         손머리
@@ -206,6 +254,576 @@ _start:
         mov [임시글], rcx
         mov edi, 임시글 + 8
         rep movsb
+        ret
+
+# ======== 소수 ========
+# 사람이 손으로 셈하듯 십진수 열여섯 자리로 셈한다. 그래서 0.1 + 0.2 는 꼭 0.3 이다. 더 긴 답은 반올림한다.
+# 한 칸에 담는 꼴: 0 은 0. 아니면 크기 = 자리 << 54 | 몸, 음수면 그것을 뒤집은 것(neg).
+#     몸    숫자 열여섯 개를 이은 수. 첫 숫자는 0 이 아니다: 10^15 <= 몸 < 10^16
+#     자리  첫 숫자가 10 의 몇 제곱 자리인가 + 256. 1 부터 511 까지
+# 같은 수를 담는 꼴은 하나뿐이고, 큰 수일수록 크기도 크다. 그래서 견주기·차례로 세우기·찾기·참거짓은 모두
+# 정수의 것을 그대로 쓴다.
+        .equ 자리영,    256
+        .equ 몸처음,    1000000000000000
+        .equ 몸끝,      10000000000000000
+
+        .balign 8
+십의표: .quad 1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000
+        .quad 10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000
+        .quad 1000000000000000, 10000000000000000, 100000000000000000, 1000000000000000000
+        .quad 10000000000000000000
+
+# 크기 → 몸, 자리
+        .macro 벗김 몸, 자리
+        mov \자리, \몸
+        shr \자리, 54
+        shl \몸, 10
+        shr \몸, 10
+        .endm
+# 부호를 뗀다
+        .macro 크기만 답, 값
+        mov \답, \값
+        neg \답
+        cmovs \답, \값
+        .endm
+
+소수되기:
+        손머리
+        mov rax, rdi
+# rax = 수 → rax = 소수. 열여섯 자리가 넘는 수는 반올림한다. rcx rdx r8 r11 만 쓴다
+수를소수:
+        test rax, rax
+        jz 1f
+        mov r8, rax
+        크기만 rax, r8
+        mov ecx, 자리영 + 15
+# rax = 몸으로 삼을 수(0 이 아니다), ecx = 그 수가 열여섯 자리라면 그 자리, r8 = 부호 → rax = 소수
+다듬어싸기:
+        bsr rdx, rax                    # 자릿수를 어림한다: 비트 수 × log10(2)
+        imul edx, edx, 1233
+        shr edx, 12
+        lea r11, [rip + 십의표]
+        cmp rax, [r11 + rdx * 8 + 8]
+        sbb edx, -2
+        neg edx
+        add edx, 16                     # 모자란 자리
+        js 2f
+        imul rax, [r11 + rdx * 8]
+        sub ecx, edx
+# rax = 몸, ecx = 자리, r8 = 부호
+싸기:
+        lea edx, [rcx - 1]
+        cmp edx, 511
+        jae 3f
+        shl rcx, 54
+        or rax, rcx
+        mov rdx, rax
+        neg rdx
+        test r8, r8
+        cmovs rax, rdx
+1:      ret
+2:      neg edx                         # 넘친 자리
+        add ecx, edx
+        mov r11, [r11 + rdx * 8]
+        xor edx, edx
+        div r11
+# rax = 몫(10^15 이상 10^16 이하), rdx = 나머지, r11 = 나눈 수: 반이 되면 올린다
+올려싸기:
+        add rdx, rdx
+        cmp rdx, r11
+        sbb rax, -1
+        mov rdx, 몸끝
+        cmp rax, rdx
+        jb 싸기
+        mov rax, 몸처음
+        inc ecx
+        jmp 싸기
+3:      xor eax, eax                    # 너무 작으면 0 이다
+        test ecx, ecx
+        jle 1b
+        mov edi, 까닭_큰소수
+        jmp 손오류
+# rax = 열일곱 자리: 끝자리 하나를 떼며 반올림한다. 그 아래 버린 것은 보지 않아도 된다
+한자리떼기:
+        inc ecx
+        xor edx, edx
+        mov r11d, 10
+        div r11
+        jmp 올려싸기
+
+소수빼기:
+        neg rsi
+소수더하기:
+        손머리
+더하기몸:
+        test rdi, rdi
+        jz 3f
+        test rsi, rsi
+        jz 4f
+        mov r8, rdi                     # 큰 쪽의 부호를 따른다
+        크기만 rax, rdi
+        크기만 rdx, rsi
+        mov r12, rdi
+        xor r12, rsi                    # 음수 = 부호가 다르다
+        cmp rax, rdx
+        jae 1f
+        xchg rax, rdx
+        mov r8, rsi
+        mov rdi, rsi
+1:      mov r14, rdi                    # 큰 쪽 그대로
+        mov rdi, rax
+        벗김 rdi, rcx
+        mov rax, rdx
+        벗김 rax, rsi
+        neg esi
+        add esi, ecx                    # 자리가 얼마나 벌어졌나
+        jz 5f
+        cmp esi, 17
+        ja 2f                           # 작은 쪽이 너무 작아 답에 안 보인다
+        lea r11, [rip + 십의표]
+        mov r11, [r11 + rsi * 8]
+        xor edx, edx
+        div r11                         # 큰 쪽의 자리에 맞춘다
+        test r12, r12
+        js 6f
+        add rax, rdi
+        mov r12, 몸끝
+        cmp rax, r12
+        jb 올려싸기
+        jmp 한자리떼기
+2:      mov rax, r14
+        ret
+3:      mov rax, rsi
+        ret
+4:      mov rax, rdi
+        ret
+5:      # 자리가 같다
+        test r12, r12
+        js 7f
+        add rax, rdi
+        jmp 다듬어싸기
+7:      sub rdi, rax
+        mov rax, rdi
+        jnz 다듬어싸기
+        ret
+6:      # 뺀다. 아래에서 하나를 꾸어 온다
+        sub rdi, rax
+        mov rax, rdi
+        test rdx, rdx
+        jz 다듬어싸기
+        dec rax
+        neg rdx
+        add rdx, r11
+        mov rdi, 몸처음
+        cmp rax, rdi
+        jae 올려싸기
+        # 맨 앞자리가 사라졌다. 한 자리를 더 낸다
+        dec ecx
+        lea rdi, [rax + rax * 4]
+        lea rax, [rdx + rdx * 4]
+        add rax, rax
+        xor edx, edx
+        div r11
+        lea rax, [rax + rdi * 2]
+        cmp esi, 1
+        je 다듬어싸기                   # 하나 벌어졌으면 남은 것이 없다. 앞자리가 더 사라졌을 수 있다
+        jmp 올려싸기
+
+소수곱하기:
+        손머리
+곱하기몸:
+        test rdi, rdi
+        jz 영소수
+        test rsi, rsi
+        jz 영소수
+        mov r8, rdi
+        xor r8, rsi
+        크기만 rax, rdi
+        크기만 rdx, rsi
+        벗김 rax, rcx
+        벗김 rdx, rdi
+        lea ecx, [rcx + rdi - 자리영]
+        mul rdx
+        mov r11, 몸처음
+        div r11
+        mov rdi, 몸끝
+        cmp rax, rdi
+        jb 올려싸기
+        jmp 한자리떼기
+영소수:
+        xor eax, eax
+        ret
+
+소수나누기:
+        손머리
+나누기몸:
+        test rsi, rsi
+        jz 영나눔
+        test rdi, rdi
+        jz 영소수
+        mov r8, rdi
+        xor r8, rsi
+        크기만 rax, rdi
+        크기만 r11, rsi
+        벗김 rax, rcx
+        벗김 r11, rdi
+        neg edi
+        lea ecx, [rcx + rdi + 자리영]
+        mov rdx, 몸처음
+        cmp rax, r11
+        jae 1f
+        mov rdx, 몸끝
+        dec ecx
+1:      mul rdx
+        div r11
+        jmp 올려싸기
+영나눔:
+        mov edi, 까닭_영
+        jmp 손오류
+
+# 나머지는 반올림 없이 꼭 맞다. 부호는 왼쪽을 따른다. 수의 나머지와 같다
+소수나머지:
+        손머리
+나머지몸:
+        test rsi, rsi
+        jz 영나눔
+        mov r8, rdi
+        크기만 rax, rdi
+        크기만 r11, rsi
+        cmp rax, r11
+        jb 3f                           # 작으면 그대로 나머지다 (0 도)
+        벗김 rax, rdi
+        벗김 r11, r14
+        mov ecx, r14d
+        sub edi, r14d
+        xor edx, edx
+        div r11
+        lea r12, [rip + 십의표]
+1:      test edi, edi
+        jz 2f
+        mov esi, 19
+        cmp edi, esi
+        cmovb esi, edi
+        sub edi, esi
+        mov rax, rdx
+        mul qword ptr [r12 + rsi * 8]
+        div r11
+        jmp 1b
+2:      mov rax, rdx
+        test rax, rax
+        jnz 다듬어싸기
+        ret
+3:      mov rax, rdi
+        ret
+
+# 왼쪽이 수, 오른쪽이 소수일 때
+        .macro 왼수손 이름, 몸
+\이름:
+        손머리
+        mov rax, rdi
+        call 수를소수
+        mov rdi, rax
+        jmp \몸
+        .endm
+왼수빼기:
+        neg rsi
+        왼수손 왼수더하기, 더하기몸
+        왼수손 왼수곱하기, 곱하기몸
+        왼수손 왼수나누기, 나누기몸
+        왼수손 왼수나머지, 나머지몸
+왼수견줌:
+        mov rax, rdi
+        call 수를소수
+        cmp rax, rsi
+        setg al
+        setl cl
+        sub al, cl
+        movsx rax, al
+        ret
+
+# rdi = 소수 → MSGBUF 에 [길이][글자들]. 뒤에 남는 0 은 안 적고, 딱 떨어지면 점도 안 적는다: 87.5 · 3 · 0.001
+# 옮겨 적기만 하고 돌려주지 않는다
+소수적기:
+        mov rax, rdi
+        mov edi, MSGBUF + 8
+        test rax, rax
+        jnz 1f
+        mov byte ptr [rdi], '0'
+        inc edi
+        jmp 8f
+1:      jns 2f
+        neg rax
+        mov byte ptr [rdi], '-'
+        inc edi
+2:      벗김 rax, r12
+        sub r12d, 자리영                # 첫 숫자의 자리
+        # 열여섯 숫자를 NUMBUF 에
+        mov ecx, 100000000
+        xor edx, edx
+        div rcx
+        mov r14d, edx                   # 뒤의 여덟
+        mov esi, NUMBUF + 8
+        call 여덟적기
+        mov eax, r14d
+        mov esi, NUMBUF + 16
+        call 여덟적기
+        mov r11d, 16                    # 적을 숫자의 수
+3:      cmp byte ptr [NUMBUF + r11 - 1], '0'
+        jne 4f
+        dec r11d
+        jmp 3b
+4:      mov esi, NUMBUF
+        mov al, '0'
+        test r12d, r12d
+        jns 5f
+        mov word ptr [rdi], '0' | '.' << 8
+        add edi, 2
+        mov ecx, r12d
+        not ecx                         # -자리 - 1
+        rep stosb
+        mov ecx, r11d
+        rep movsb
+        jmp 8f
+5:      inc r12d                        # 점 앞에 적을 숫자의 수
+        mov ecx, r12d
+        cmp ecx, r11d
+        cmova ecx, r11d
+        sub r12d, ecx
+        sub r11d, ecx
+        rep movsb
+        mov ecx, r12d
+        rep stosb
+        test r11d, r11d
+        jz 8f
+        mov byte ptr [rdi], '.'
+        inc edi
+        mov ecx, r11d
+        rep movsb
+8:      sub edi, MSGBUF + 8
+        mov [MSGBUF], rdi
+        ret
+# eax(10^8 미만) 의 여덟 숫자를 rsi 바로 앞에
+여덟적기:
+        mov ecx, 10
+        lea r8d, [rsi - 8]
+1:      xor edx, edx
+        div ecx
+        add dl, '0'
+        dec esi
+        mov [rsi], dl
+        cmp esi, r8d
+        ja 1b
+        ret
+
+소수글:
+        손머리
+        call 소수적기
+        mov esi, MSGBUF + 8             # rdi 는 그 길이다
+        jmp 글베낌
+글소수:
+        손머리
+        push rdi
+        mov rdi, rsi
+        call 소수적기
+        pop rdi
+        mov esi, MSGBUF
+        jmp 잇기
+소수잇글:
+        손머리
+        push rsi
+        call 소수적기
+        pop rsi
+        mov edi, MSGBUF
+        jmp 잇기
+
+소수로:
+        손머리
+        call 소수읽기
+        cmp edx, 1
+        jb 1f
+        mov r12, rdi                    # 알림이 이 글을 보여 준다
+        mov edi, 까닭_수아님
+        je 손오류
+        mov edi, 까닭_큰소수
+        jmp 손오류
+1:      ret
+소수인가:
+        call 소수읽기
+        xor eax, eax
+        test edx, edx
+        sete al
+        ret
+
+# rdi = 글 → rax = 소수, edx = 0 됐다 · 1 수가 아니다 · 2 너무 크다. 점이 없어도 된다. 점 앞뒤에는 숫자가 있어야 한다
+소수읽기:
+        수손질
+        cmp byte ptr [rsi], '.'
+        je 9f
+        neg r8
+        push r8
+        xor eax, eax                    # 몸
+        xor r11d, r11d                  # 몸에 든 숫자의 수. 앞의 0 은 안 센다
+        xor r12d, r12d                  # 1 = 점을 지났다
+        xor r14d, r14d                  # 열일곱째 숫자가 5 이상이면 1
+        mov rdx, -1                     # 첫 숫자의 자리
+1:      movzx r8d, byte ptr [rsi]
+        cmp r8d, '.'
+        je 5f
+        sub r8d, '0'
+        cmp r8d, 9
+        ja 8f
+        test r11, r11
+        jnz 2f
+        test r8d, r8d
+        jnz 2f
+        sub rdx, r12                    # 첫 숫자를 아직 못 만났다. 점 뒤의 0 이면 자리가 내려간다
+        jmp 4f
+2:      test r12d, r12d
+        jnz 3f
+        inc rdx
+3:      inc r11
+        cmp r11, 17
+        ja 4f
+        je 6f
+        lea rax, [rax + rax * 4]
+        lea rax, [r8 + rax * 2]
+        jmp 4f
+6:      cmp r8d, 5
+        setae r14b
+4:      inc rsi
+        dec rcx
+        jnz 1b
+        jmp 7f
+5:      test r12d, r12d
+        jnz 8f
+        inc r12d
+        inc rsi
+        dec rcx
+        jnz 1b
+8:      pop r8
+9:      mov edx, 1
+        ret
+7:      pop r8
+        test rax, rax
+        jz 3f
+        mov ecx, 16
+        sub rcx, r11
+        jbe 1f
+        lea r11, [rip + 십의표]
+        imul rax, [r11 + rcx * 8]
+1:      add rax, r14
+        mov rcx, 몸끝
+        cmp rax, rcx
+        jb 2f
+        mov rax, 몸처음
+        inc rdx
+2:      cmp rdx, 511 - 자리영
+        jg 4f
+        cmp rdx, 1 - 자리영
+        jl 5f
+        lea ecx, [rdx + 자리영]
+        call 싸기
+3:      xor edx, edx
+        ret
+4:      mov edx, 2
+        ret
+5:      xor eax, eax
+        xor edx, edx
+        ret
+
+# rax = 몫, rdx = 나머지, r11 = 나눈 수, r12 = 0 버림 · 1 올림 · 2 반올림. 부호는 보지 않는다: 크기를 줄이거나 키운다
+        .macro 맞추기
+        cmp r12d, 1
+        jb 77f
+        ja 76f
+        neg rdx                         # 남은 것이 있으면 올린다
+        adc rax, 0
+        jmp 77f
+76:     add rdx, rdx
+        cmp rdx, r11
+        sbb rax, -1
+77:
+        .endm
+# rdi = 소수, rsi = 점 아래 몇 자리까지(음수면 점 위), rdx = 0 버림 · 1 올림 · 2 반올림 → 소수
+소수다듬기:
+        손머리
+        test rdi, rdi
+        jz 영소수
+        mov r8, rdi
+        mov r12, rdx
+        mov eax, 1000                   # 더 크거나 작아도 답은 같다
+        cmp rsi, rax
+        cmovg rsi, rax
+        neg rax
+        cmp rsi, rax
+        cmovl rsi, rax
+        크기만 rax, rdi
+        벗김 rax, rcx
+        mov edx, 자리영 + 15
+        sub edx, ecx
+        sub edx, esi                    # 버릴 숫자의 수
+        jle 1f
+        mov ecx, 17
+        cmp edx, ecx
+        cmova edx, ecx
+        lea r11, [rip + 십의표]
+        mov r11, [r11 + rdx * 8]
+        xor edx, edx
+        div r11
+        맞추기
+        test rax, rax
+        jz 영소수
+        mov ecx, 자리영 + 15
+        sub ecx, esi
+        jmp 다듬어싸기
+1:      mov rax, rdi
+        ret
+# rdi = 소수, rsi = 0 버림 · 1 올림 · 2 반올림 → 수
+소수정수:
+        손머리
+        test rdi, rdi
+        jz 영소수
+        mov r8, rdi
+        mov r12, rsi
+        크기만 rax, rdi
+        벗김 rax, rcx
+        lea r11, [rip + 십의표]
+        mov edx, 자리영 + 15
+        sub edx, ecx                    # 점 아래의 숫자
+        jle 2f
+        mov ecx, 17
+        cmp edx, ecx
+        cmova edx, ecx
+        mov r11, [r11 + rdx * 8]
+        xor edx, edx
+        div r11
+        맞추기
+1:      mov rdx, rax
+        neg rdx
+        test r8, r8
+        cmovs rax, rdx
+        ret
+2:      neg edx                         # 뒤에 붙일 0
+        cmp edx, 3
+        ja 4f
+        imul rax, [r11 + rdx * 8]       # 10^19 보다 작으니 부호 없이는 담긴다
+        test rax, rax                   # 꼭 2^63 인 소수는 없다. 열여섯 자리로는 못 적는다
+        jns 1b
+4:      mov edi, 까닭_넘침
+        jmp 손오류
+
+# rdi = 수를 담은 새 열 → 같은 열. 칸마다 소수로
+열소수되기:
+        mov r12, rdi
+        mov rsi, [rdi]
+        mov r14, [rsi]
+1:      sub r14, 1
+        jb 2f
+        mov rax, [rsi + r14 * 8 + 8]
+        call 수를소수
+        mov [rsi + r14 * 8 + 8], rax
+        jmp 1b
+2:      mov rax, r12
         ret
 
 # ======== 글과 열의 터 ========
@@ -1316,31 +1934,9 @@ _start:
 
 # rdi = 글 → rax = 수, edx = 0 수다 · 1 수가 아니다 · 2 너무 크다. 앞뒤 빈칸은 본체만체한다
 수읽기:
-        mov rcx, [rdi]
-        lea rsi, [rdi + 8]
+        수손질
         xor eax, eax
         mov edx, 1
-1:      test rcx, rcx                   # 앞 빈칸
-        jz 9f
-        cmp byte ptr [rsi], ' '
-        ja 2f
-        inc rsi
-        dec rcx
-        jmp 1b
-2:      cmp byte ptr [rsi + rcx - 1], ' '       # 뒤 빈칸
-        ja 3f
-        dec rcx
-        jmp 2b
-3:      xor r8d, r8d                    # 1 = 음수
-        cmp byte ptr [rsi], '-'
-        jne 4f
-        inc r8d
-        jmp 5f
-4:      cmp byte ptr [rsi], '+'
-        jne 6f
-5:      inc rsi
-        dec rcx
-        jz 9f
 6:      movzx r11d, byte ptr [rsi]      # 음수로 모은다: 가장 작은 수도 담긴다
         sub r11d, '0'
         cmp r11d, 9
@@ -2671,8 +3267,9 @@ _start:
         말 까닭22, "빈 열에서는 꺼낼 것이 없다"
         말 까닭23, "무작위로 뽑을 범위가 거꾸로다"
         말 까닭24, "무작위 수를 얻을 수 없다"
+        말 까닭25, "소수에 담기에는 너무 큰 수다"
 
         .balign 8
 까닭표: .quad 까닭11, 까닭1, 까닭2, 까닭3, 까닭4, 까닭5, 까닭6, 까닭7
         .quad 까닭8, 까닭9, 까닭10, 까닭11, 까닭12, 까닭11, 까닭11, 까닭11
-        .quad 까닭16, 까닭17, 까닭18, 까닭19, 까닭20, 까닭21, 까닭22, 까닭23, 까닭24
+        .quad 까닭16, 까닭17, 까닭18, 까닭19, 까닭20, 까닭21, 까닭22, 까닭23, 까닭24, 까닭25
