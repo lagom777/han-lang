@@ -618,8 +618,7 @@ _start:
 소수글:
         손머리
         call 소수적기
-        mov esi, MSGBUF + 8
-        mov rdi, [MSGBUF]
+        mov esi, MSGBUF + 8             # rdi 는 그 길이다
         jmp 글베낌
 글소수:
         손머리
@@ -808,12 +807,7 @@ _start:
         cmp edx, 3
         ja 4f
         imul rax, [r11 + rdx * 8]       # 10^19 보다 작으니 부호 없이는 담긴다
-        test rax, rax
-        jns 1b
-        test r8, r8                     # 2^63 을 넘었다. 꼭 -2^63 이면 담긴다
-        jns 4f
-        lea rdx, [rax - 1]
-        test rdx, rdx
+        test rax, rax                   # 꼭 2^63 인 소수는 없다. 열여섯 자리로는 못 적는다
         jns 1b
 4:      mov edi, 까닭_넘침
         jmp 손오류
