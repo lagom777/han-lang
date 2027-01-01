@@ -1561,6 +1561,8 @@ e43:
         cmp ecx, 2
         ja 3f
         je 2f
+        test ecx, ecx                   # 받는 것이 없는 손: 오늘 지금 흐른초
+        jz 4f
         내
         dec r13
         mov rdi, [r15 + r13 * 8]

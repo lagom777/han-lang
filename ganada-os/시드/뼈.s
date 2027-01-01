@@ -97,6 +97,13 @@
         손 소수다듬기, 3, 1             # 69 소수를 그 자리까지: 0 버림 1 올림 2 반올림
         손 소수정수,   2, 1             # 70 소수 → 수
         손 열소수되기, 1, 1             # 71 수를 담은 열을 그 자리에서 소수를 담은 열로
+        손 오늘,       0, 1             # 72
+        손 지금,       0, 1             # 73
+        손 요일,       1, 1             # 74
+        손 날수,       2, 1             # 75
+        손 날더하기,   2, 1             # 76
+        손 날짜인가,   1, 1             # 77
+        손 흐른초,     0, 1             # 78
 
 _start:
         # 빈 칸을 얻는다. 건드린 쪽만 실제로 쓴다
@@ -109,6 +116,10 @@ _start:
         lea rax, [rsp + 8]
         mov [ARGV], rax
         mov [처음더미], rsp
+        mov edi, 1                      # CLOCK_MONOTONIC — 흐른초 가 여기서부터 잰다
+        mov esi, offset 시작때         # 아래에서 정한 이름이라 offset 을 붙여야 주소가 된다
+        mov eax, 228
+        syscall
 
         # 울타리: 값 더미가 넘치면 이웃 칸을 덮지 않고 여기서 멈춘다
         mov edi, GUARD0
@@ -824,6 +835,892 @@ _start:
         mov [rsi + r14 * 8 + 8], rax
         jmp 1b
 2:      mov rax, r12
+        ret
+
+# ======== 날짜와 시각 ========
+# 날짜는 "2026-12-31" 같은 글이다. 그대로 찍히고, 글로 견주면 앞선 날이 작다. 셈할 때는 1970-01-01 부터 센
+# 날 수로 바꾼다. 달력은 지금 쓰는 것(그레고리력)을 0001-01-01 부터 9999-12-31 까지 그대로 늘려 쓴다.
+# 시각은 이 컴퓨터가 있는 곳의 것이다. 운영체제는 세계 표준시만 알려 주므로, 시간대 파일을 여기서 읽는다
+        .equ 첫날,      -719162         # 0001-01-01
+        .equ 끝날,      2932896         # 9999-12-31
+        .equ 때읽음,    때칸
+        .equ 때길이,    때칸 + 8        # 시간대 파일의 바이트. 0 = 파일이 없다
+        .equ 때글,      때칸 + 16       # TZ 의 글. 파일이 없으면 이것이 규칙이다
+        .equ 때끝,      때칸 + 24       # 읽고 있는 것의 끝
+        .equ 때꼬리,    때칸 + 40
+        .equ 때표준,    때칸 + 48       # 표준시가 UTC 보다 앞선 초
+        .equ 때여름,    때칸 + 56       # 여름 시간
+        .equ 때해,      때칸 + 64
+        .equ 여름시작,  때칸 + 72
+        .equ 시작때,    때칸 + 80       # 프로그램이 시작한 때 (초, 나노초)
+        .equ 때잰,      때칸 + 96
+        .equ 때수,      때칸 + 128      # 시간대 파일 머리의 셈 여섯
+        .equ 때본,      때칸 + 256      # 시간대 파일
+        .equ 때본크기,  때크기 - 256
+
+# → rax = 1970년부터 센 초 (세계 표준시)
+벽시계:
+        .ifdef 가짜시계                 # 검사용: 셋째 파일에서 여덟 바이트씩 시각을 받는다
+        mov edi, 3
+        mov esi, 때잰
+        mov edx, 8
+        xor eax, eax
+        syscall
+        .else
+        xor edi, edi                    # CLOCK_REALTIME
+        mov esi, 때잰
+        mov eax, 228                    # clock_gettime
+        syscall
+        .endif
+        mov rax, [때잰]
+        ret
+
+# → rax = 이곳의 시각으로 1970년부터 센 초
+지역시각:
+        call 벽시계
+        mov r12, rax
+        call 때차
+        add rax, r12
+        ret
+
+# rax = 초 → rax = 날 수, rdx = 그날의 초. 1970 앞이면 날 수가 음수다
+날나눔:
+        cqo
+        mov ecx, 86400
+        idiv rcx
+        test rdx, rdx
+        jns 1f
+        dec rax
+        add rdx, rcx
+1:      ret
+
+# ecx = 해, esi = 달 → eax = 그 달의 날 수. rdx r8 을 버린다
+달날수:
+        mov eax, 31
+        mov r8d, 2640                   # 4·6·9·11월의 비트
+        bt r8d, esi
+        jnc 1f
+        dec eax
+        ret
+1:      cmp esi, 2
+        jne 3f
+        mov eax, 28
+        test ecx, 3
+        jnz 3f
+        mov eax, ecx
+        xor edx, edx
+        mov r8d, 100
+        div r8d
+        test edx, edx
+        jnz 2f
+        test eax, 3                     # 백으로 나누어지면 사백으로도 나누어져야 윤년
+        jz 2f
+        mov eax, 28
+        ret
+2:      mov eax, 29
+3:      ret
+
+# ecx = 해, esi = 달, edi = 날 → rax = 날 수. rcx rdx rsi r8 r11 을 버린다
+일수:
+        cmp esi, 2                      # 해를 3월부터 세면 윤날이 맨 끝에 온다
+        ja 1f
+        dec ecx
+        add esi, 9
+        jmp 2f
+1:      sub esi, 3
+2:      mov eax, ecx
+        xor edx, edx
+        mov r8d, 400
+        div r8d                         # eax = 400년 묶음, edx = 그 안의 해
+        imul r11, rax, 146097           # 400년은 146097일
+        mov ecx, edx
+        imul eax, esi, 153              # 3월부터 그 달 앞까지의 날 = (153 × 달 + 2) / 5
+        add eax, 2
+        xor edx, edx
+        mov r8d, 5
+        div r8d
+        lea eax, [rax + rdi - 1]
+        imul r8d, ecx, 365
+        add eax, r8d
+        mov r8d, ecx
+        shr r8d, 2
+        add r8d, eax
+        mov eax, ecx
+        xor edx, edx
+        mov ecx, 100
+        div ecx
+        sub r8d, eax
+        lea rax, [r11 + r8 - 719468]
+        ret
+
+# rax = 날 수(첫날~끝날) → ecx = 해, esi = 달, edi = 날. rax rdx r8 r11 을 버린다
+날풀기:
+        add rax, 719468
+        xor edx, edx
+        mov ecx, 146097
+        div rcx                         # rax = 400년 묶음, rdx = 그 안의 날
+        imul r8d, eax, 400
+        mov r11d, edx
+        mov eax, r11d
+        xor edx, edx
+        mov ecx, 1460
+        div ecx
+        mov esi, r11d
+        sub esi, eax
+        mov eax, r11d
+        xor edx, edx
+        mov ecx, 36524
+        div ecx
+        add esi, eax
+        mov eax, r11d
+        xor edx, edx
+        mov ecx, 146096
+        div ecx
+        sub esi, eax
+        mov eax, esi
+        xor edx, edx
+        mov ecx, 365
+        div ecx                         # eax = 묶음 안의 해
+        mov edi, eax
+        add r8d, eax
+        imul esi, edi, 365
+        shr eax, 2
+        add esi, eax
+        mov eax, edi
+        xor edx, edx
+        mov ecx, 100
+        div ecx
+        sub esi, eax
+        sub r11d, esi                   # 3월 1일부터 센 날
+        imul eax, r11d, 5
+        add eax, 2
+        xor edx, edx
+        mov ecx, 153
+        div ecx
+        mov esi, eax                    # 3월 = 0
+        imul eax, esi, 153
+        add eax, 2
+        xor edx, edx
+        mov ecx, 5
+        div ecx
+        mov edi, r11d
+        sub edi, eax
+        inc edi
+        cmp esi, 10
+        jae 1f
+        add esi, 3
+        jmp 2f
+1:      sub esi, 9
+2:      cmp esi, 2
+        ja 3f
+        inc r8d
+3:      mov ecx, r8d
+        ret
+
+# rsi = 읽는 곳, rdi = 끝 → eax = 이어진 숫자의 값, edx = 숫자의 수(다섯까지만 센다). r8 을 버린다
+날숫자:
+        xor eax, eax
+        xor edx, edx
+1:      cmp rsi, rdi
+        jae 2f
+        movzx r8d, byte ptr [rsi]
+        sub r8d, '0'
+        cmp r8d, 9
+        ja 2f
+        imul eax, eax, 10
+        add eax, r8d
+        inc rsi
+        inc edx
+        cmp edx, 5
+        jb 1b
+2:      ret
+
+# rdi = 글 → rax = 날 수, edx = 0 날짜다 · 1 아니다. "2026-12-31" 이나 "2027-3-1". 앞뒤 빈칸은 본체만체한다
+# 해는 꼭 네 자리다. r12 는 남긴다
+날짜읽기:
+        mov rcx, [rdi]
+        lea rsi, [rdi + 8]
+1:      test rcx, rcx
+        jz 9f
+        cmp byte ptr [rsi], ' '
+        ja 2f
+        inc rsi
+        dec rcx
+        jmp 1b
+2:      cmp byte ptr [rsi + rcx - 1], ' '
+        ja 3f
+        dec rcx
+        jmp 2b
+3:      lea rdi, [rsi + rcx]
+        call 날숫자
+        cmp edx, 4
+        jne 9f
+        test eax, eax
+        jz 9f
+        mov r14d, eax                   # 해
+        cmp rsi, rdi
+        jae 9f
+        cmp byte ptr [rsi], '-'
+        jne 9f
+        inc rsi
+        call 날숫자
+        dec edx                         # 달은 한두 자리
+        cmp edx, 1
+        ja 9f
+        mov r11d, eax
+        dec eax
+        cmp eax, 11
+        ja 9f
+        cmp rsi, rdi
+        jae 9f
+        cmp byte ptr [rsi], '-'
+        jne 9f
+        inc rsi
+        call 날숫자
+        dec edx
+        cmp edx, 1
+        ja 9f
+        cmp rsi, rdi                    # 뒤에 더 있으면 날짜가 아니다
+        jne 9f
+        test eax, eax
+        jz 9f
+        mov edi, eax
+        mov ecx, r14d
+        mov esi, r11d
+        call 달날수
+        cmp edi, eax
+        ja 9f
+        call 일수
+        xor edx, edx
+        ret
+9:      mov edx, 1
+        ret
+
+# rdi = 글 → rax = 날 수. 날짜가 아니면 그 글을 보이고 멈춘다
+날짜여야:
+        mov r12, rdi
+        call 날짜읽기
+        test edx, edx
+        jnz 1f
+        ret
+1:      mov edi, 까닭_날짜아님
+        jmp 손오류
+
+# eax = 0..99 → 두 글자를 [rdi] 에. rdx r8 을 버린다
+두자리:
+        xor edx, edx
+        mov r8d, 10
+        div r8d
+        add al, '0'
+        mov [rdi], al
+        add dl, '0'
+        mov [rdi + 1], dl
+        add rdi, 2
+        ret
+
+# rax = 날 수 → 새 글 "해-달-날"
+날짜글:
+        cmp rax, 첫날
+        jl 먼날
+        cmp rax, 끝날
+        jg 먼날
+        call 날풀기
+        push rdi
+        push rsi
+        mov eax, ecx
+        xor edx, edx
+        mov ecx, 100
+        div ecx
+        push rdx
+        mov edi, MSGBUF + 8
+        call 두자리
+        pop rax
+        call 두자리
+        mov byte ptr [rdi], '-'
+        inc rdi
+        pop rax
+        call 두자리
+        mov byte ptr [rdi], '-'
+        inc rdi
+        pop rax
+        call 두자리
+        mov esi, MSGBUF + 8
+        mov edi, 10
+        jmp 글베낌
+먼날:
+        mov edi, 까닭_먼날
+        jmp 손오류
+
+오늘:
+        손머리
+        call 지역시각
+        call 날나눔
+        jmp 날짜글
+
+지금:
+        손머리
+        call 지역시각
+        call 날나눔
+        mov eax, edx
+        xor edx, edx
+        mov ecx, 3600
+        div ecx
+        push rdx
+        mov edi, MSGBUF + 8
+        call 두자리
+        mov byte ptr [rdi], ':'
+        inc rdi
+        pop rax
+        xor edx, edx
+        mov ecx, 60
+        div ecx
+        push rdx
+        call 두자리
+        mov byte ptr [rdi], ':'
+        inc rdi
+        pop rax
+        call 두자리
+        mov esi, MSGBUF + 8
+        mov edi, 8
+        jmp 글베낌
+
+# rdi = 날짜 → "월요일"
+요일:
+        손머리
+        call 날짜여야
+        add rax, 719468 + 3             # 0 = 일요일
+        xor edx, edx
+        mov ecx, 7
+        div rcx
+        imul edx, edx, 3                # 한글 한 글자는 세 바이트
+        lea rsi, [rip + 요일글]
+        add rsi, rdx
+        mov edi, MSGBUF + 8
+        mov ecx, 3
+        rep movsb
+        lea rsi, [rip + 요일끝]
+        mov ecx, 6
+        rep movsb
+        mov esi, MSGBUF + 8
+        mov edi, 9
+        jmp 글베낌
+요일글: .ascii "일월화수목금토"
+요일끝: .ascii "요일"
+
+# rdi = 부터, rsi = 까지 → 며칠 뒤인가
+날수:
+        손머리
+        push rsi
+        call 날짜여야
+        pop rdi
+        push rax
+        call 날짜여야
+        pop rcx
+        sub rax, rcx                    # 까지 - 부터
+        ret
+
+# rdi = 날짜, rsi = 며칠 → 그만큼 뒤의 날짜. 음수면 앞이다
+날더하기:
+        손머리
+        push rsi
+        call 날짜여야
+        pop rcx
+        add rax, rcx
+        jo 먼날
+        jmp 날짜글
+
+날짜인가:
+        call 날짜읽기
+        xor eax, eax
+        test edx, edx
+        sete al
+        ret
+
+# → rax = 프로그램이 시작한 뒤 흐른 초(소수). 시계를 고쳐도 뒤로 가지 않는 시계를 쓴다
+흐른초:
+        손머리
+        mov edi, 1                      # CLOCK_MONOTONIC
+        mov esi, 때잰
+        mov eax, 228
+        syscall
+        mov rcx, [때잰]
+        sub rcx, [시작때]
+        imul rcx, rcx, 1000000
+        mov rax, [때잰 + 8]
+        sub rax, [시작때 + 8]
+        mov r8d, 1000
+        cqo
+        idiv r8
+        add rax, rcx                    # 마이크로초
+        test rax, rax
+        jz 1f
+        mov ecx, 자리영 + 15 - 6
+        xor r8d, r8d
+        jmp 다듬어싸기
+1:      ret
+
+# ---- 시간대 ----
+# TZ 가 있으면 그 이름의 파일, 없으면 /etc/localtime 을 처음 한 번만 읽는다
+때읽기:
+        cmp qword ptr [때읽음], 0
+        jne 9f
+        mov qword ptr [때읽음], 1
+        mov rsi, [처음더미]
+        mov rax, [rsi]
+        lea rsi, [rsi + rax * 8 + 16]   # 인수 뒤의 0 다음이 환경이다
+1:      mov rdx, [rsi]
+        test rdx, rdx
+        jz 5f
+        add rsi, 8
+        cmp byte ptr [rdx], 'T'
+        jne 1b
+        cmp byte ptr [rdx + 1], 'Z'
+        jne 1b
+        cmp byte ptr [rdx + 2], '='
+        jne 1b
+        add rdx, 3
+        cmp byte ptr [rdx], ':'
+        jne 2f
+        inc rdx
+2:      mov [때글], rdx
+        cmp byte ptr [rdx], 0           # 빈 TZ 는 세계 표준시
+        je 9f
+        mov edi, 길칸
+        cmp byte ptr [rdx], '/'
+        je 3f
+        lea rsi, [rip + 때자리]
+        mov ecx, offset 때자리길이
+        rep movsb
+3:      mov rsi, rdx
+        jmp 4f
+5:      lea rsi, [rip + 곳시각]
+        mov edi, 길칸
+4:      cmp edi, 길칸 + 4095
+        jae 6f
+        lodsb
+        stosb
+        test al, al
+        jnz 4b
+6:      mov byte ptr [길칸 + 4095], 0
+        mov edi, 길칸
+        xor esi, esi
+        xor edx, edx
+        mov eax, 2                      # open
+        syscall
+        test rax, rax
+        js 9f
+        mov rdi, rax
+        xor r14d, r14d
+7:      lea rsi, [r14 + 때본]
+        mov edx, 때본크기
+        sub edx, r14d
+        jz 8f
+        xor eax, eax                    # read
+        syscall
+        test rax, rax
+        jle 8f
+        add r14, rax
+        jmp 7b
+8:      mov [때길이], r14
+        mov eax, 3                      # close
+        syscall
+9:      ret
+때자리: .ascii "/usr/share/zoneinfo/"
+        .equ 때자리길이, . - 때자리
+곳시각: .asciz "/etc/localtime"
+
+# r14 = 시간대 파일의 머리. 셈 여섯을 [때수] 에 적는다. 이상하면 CF=1
+머리읽기:
+        lea rax, [r14 + 44]
+        cmp rax, [때끝]
+        ja 9f
+        cmp dword ptr [r14], 0x66695A54 # "TZif"
+        jne 9f
+        xor ecx, ecx
+1:      mov eax, [r14 + rcx * 4 + 20]
+        bswap eax
+        cmp eax, 0x10000
+        jae 9f
+        mov [때수 + rcx * 8], rax
+        inc ecx
+        cmp ecx, 6
+        jb 1b
+        clc
+        ret
+9:      stc
+        ret
+
+# r12 = 세계 표준시의 초 → rax = 그때 이곳이 앞선 초. 알 수 없으면 0
+# 파일(TZif 판 2 이상): 머리 44 + 4바이트 시각의 몸, 다시 머리 44 + 8바이트 시각의 몸, 끝줄의 규칙.
+# 앞의 몸은 건너뛴다. 판 1(1990년대의 꼴)은 읽지 않는다
+때차:
+        call 때읽기
+        cmp qword ptr [때길이], 0
+        jne 파일때
+        mov r14, [때글]
+        test r14, r14
+        jz 영차
+        mov rax, r14
+1:      cmp byte ptr [rax], 0
+        je 2f
+        inc rax
+        jmp 1b
+2:      mov [때끝], rax
+        jmp 글규칙
+파일때:
+        mov r14d, 때본
+        mov rax, [때길이]
+        add rax, r14
+        mov [때끝], rax
+        call 머리읽기
+        jc 영차
+        cmp byte ptr [r14 + 4], 0       # 판 번호
+        je 영차
+        imul rax, [때수 + 24], 5        # 앞의 몸을 건너뛴다
+        imul rdx, [때수 + 32], 6
+        add rax, rdx
+        add rax, [때수 + 40]
+        mov rdx, [때수 + 16]
+        lea rax, [rax + rdx * 8]
+        add rax, [때수 + 8]
+        add rax, [때수]
+        lea r14, [r14 + rax + 44]
+        call 머리읽기
+        jc 영차
+        add r14, 44                     # 몸: 바뀐 시각들, 그때의 갈래 번호들, 갈래(6바이트)들, …
+        imul rax, [때수 + 24], 9
+        imul rdx, [때수 + 32], 6
+        add rax, rdx
+        add rax, [때수 + 40]
+        imul rdx, [때수 + 16], 12
+        add rax, rdx
+        add rax, [때수 + 8]
+        add rax, [때수]
+        add rax, r14
+        cmp rax, [때끝]
+        ja 영차
+        mov [때꼬리], rax
+        xor ecx, ecx                    # 지금까지 지난 바뀜의 수
+3:      cmp rcx, [때수 + 24]
+        jae 5f
+        mov rax, [r14 + rcx * 8]
+        bswap rax
+        cmp rax, r12
+        jg 6f
+        inc ecx
+        jmp 3b
+5:      # 적힌 바뀜이 다 지났다. 끝줄의 규칙이 있으면 그것이 맞다
+        mov rax, [때꼬리]
+        lea rdx, [rax + 2]
+        cmp rdx, [때끝]
+        ja 6f
+        cmp byte ptr [rax], 10
+        jne 6f
+        cmp byte ptr [rax + 1], 10
+        je 6f
+        lea r14, [rax + 1]
+        mov rdx, r14
+51:     cmp rdx, [때끝]
+        jae 52f
+        cmp byte ptr [rdx], 10
+        je 52f
+        inc rdx
+        jmp 51b
+52:     mov [때끝], rdx
+        jmp 글규칙
+6:      mov rax, [때수 + 24]
+        lea rax, [r14 + rax * 8]        # 갈래 번호들
+        xor edx, edx                    # 첫 바뀜 앞은 0번 갈래
+        test ecx, ecx
+        jz 7f
+        movzx edx, byte ptr [rax + rcx - 1]
+7:      cmp rdx, [때수 + 32]
+        jae 영차
+        add rax, [때수 + 24]
+        imul rdx, rdx, 6
+        mov eax, [rax + rdx]
+        bswap eax
+        movsxd rax, eax
+        ret
+영차:
+        xor eax, eax
+        ret
+
+# ---- 규칙 글 ----  "KST-9"  "EST5EDT,M3.2.0,M11.1.0"  "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0"
+# 적힌 수는 서쪽이 양수다. r14 = 읽는 곳, [때끝] = 끝
+# al = 지금 바이트. 끝이면 0
+볼글:
+        xor eax, eax
+        cmp r14, [때끝]
+        jae 1f
+        mov al, [r14]
+1:      ret
+
+# 시간대 이름을 넘긴다: 글자 셋 이상이나 <...>. 없으면 CF=1
+이름넘기:
+        call 볼글
+        cmp al, '<'
+        jne 3f
+1:      inc r14
+        call 볼글
+        test al, al
+        jz 9f
+        cmp al, '>'
+        jne 1b
+        inc r14
+        clc
+        ret
+3:      xor ecx, ecx
+4:      call 볼글
+        or al, 32
+        sub al, 'a'
+        cmp al, 25
+        ja 5f
+        inc r14
+        inc ecx
+        jmp 4b
+5:      cmp ecx, 3
+        jb 9f
+        clc
+        ret
+9:      stc
+        ret
+
+# 숫자 하나에서 셋 → ecx. 없으면 CF=1
+수넘기:
+        xor ecx, ecx
+        xor edx, edx
+1:      call 볼글
+        sub al, '0'
+        cmp al, 9
+        ja 2f
+        movzx eax, al
+        imul ecx, ecx, 10
+        add ecx, eax
+        inc r14
+        inc edx
+        cmp edx, 3
+        jb 1b
+2:      test edx, edx
+        jz 9f
+        clc
+        ret
+9:      stc
+        ret
+
+# [+-]시[:분[:초]] → rax = 초(적힌 부호 그대로). 잘못이면 CF=1. rcx rdx r8 r11 을 버린다
+시분초:
+        xor r8d, r8d
+        call 볼글
+        cmp al, '-'
+        jne 1f
+        inc r8d
+        inc r14
+        jmp 2f
+1:      cmp al, '+'
+        jne 2f
+        inc r14
+2:      call 수넘기
+        jc 9f
+        imul r11d, ecx, 3600
+        call 볼글
+        cmp al, ':'
+        jne 4f
+        inc r14
+        call 수넘기
+        jc 9f
+        imul ecx, ecx, 60
+        add r11d, ecx
+        call 볼글
+        cmp al, ':'
+        jne 4f
+        inc r14
+        call 수넘기
+        jc 9f
+        add r11d, ecx
+4:      mov eax, r11d
+        test r8d, r8d
+        jz 5f
+        neg rax
+5:      clc
+        ret
+9:      stc
+        ret
+
+# 바뀌는 날 하나(Mm.w.d · Jn · n)와 시각(/시, 없으면 2시) → rax = [때해] 의 그 순간(그곳 시각으로 센 초). 잘못이면 CF=1
+규칙때:
+        call 볼글
+        cmp al, 'M'
+        jne 3f
+        inc r14
+        call 수넘기                     # 달
+        jc 9f
+        lea eax, [rcx - 1]
+        cmp eax, 11
+        ja 9f
+        push rcx
+        call 볼글
+        cmp al, '.'
+        jne 8f
+        inc r14
+        call 수넘기                     # 몇째 주. 5 는 마지막
+        jc 8f
+        lea eax, [rcx - 1]
+        cmp eax, 4
+        ja 8f
+        push rcx
+        call 볼글
+        cmp al, '.'
+        jne 7f
+        inc r14
+        call 수넘기                     # 요일. 0 = 일요일
+        jc 7f
+        cmp ecx, 6
+        ja 7f
+        push rcx
+        mov ecx, [때해]
+        mov esi, [rsp + 16]
+        mov edi, 1
+        call 일수                       # 그 달 1일
+        push rax
+        add rax, 719468 + 3
+        xor edx, edx
+        mov ecx, 7
+        div rcx                         # edx = 1일의 요일
+        mov rax, [rsp + 8]              # 찾는 요일
+        sub eax, edx
+        add eax, 7
+        xor edx, edx
+        div ecx                         # ecx 는 아직 7. edx = 처음 그 요일까지
+        mov rax, [rsp + 16]
+        dec eax
+        imul eax, eax, 7
+        lea edi, [rax + rdx + 1]        # 그 달의 날
+        mov ecx, [때해]
+        mov esi, [rsp + 24]
+        call 달날수
+1:      cmp edi, eax
+        jbe 2f
+        sub edi, 7
+        jmp 1b
+2:      pop rax                         # 1일의 날 수
+        lea rax, [rax + rdi - 1]
+        add rsp, 24
+        jmp 6f
+7:      add rsp, 8
+8:      add rsp, 8
+9:      stc
+        ret
+3:      cmp al, 'J'
+        jne 4f
+        inc r14
+        call 수넘기                     # 1..365, 윤날은 안 센다
+        jc 9b
+        lea eax, [rcx - 1]
+        cmp eax, 364
+        ja 9b
+        push rcx
+        mov ecx, [때해]
+        mov esi, 2
+        call 달날수
+        mov rcx, [rsp]
+        cmp eax, 29
+        jne 31f
+        cmp ecx, 60
+        jb 31f
+        inc ecx
+31:     dec ecx
+        mov [rsp], rcx
+        jmp 5f
+4:      call 수넘기                     # 0..365, 윤날도 센다
+        jc 9b
+        cmp ecx, 365
+        ja 9b
+        push rcx
+5:      mov ecx, [때해]
+        mov esi, 1
+        mov edi, 1
+        call 일수
+        pop rcx
+        add rax, rcx
+6:      imul rax, rax, 86400
+        push rax
+        call 볼글
+        cmp al, '/'
+        mov eax, 7200
+        jne 61f
+        inc r14
+        call 시분초
+        jc 62f
+61:     pop rcx
+        add rax, rcx
+        clc
+        ret
+62:     add rsp, 8
+        stc
+        ret
+
+# r12 = 세계 표준시의 초, r14..[때끝] = 규칙 → rax = 앞선 초. 못 읽으면 0
+글규칙:
+        call 이름넘기
+        jc 영차
+        call 시분초
+        jc 영차
+        neg rax
+        mov [때표준], rax
+        call 이름넘기                   # 여름 시간의 이름이 없으면 늘 표준시
+        jc 표준
+        mov rax, [때표준]
+        add rax, 3600
+        mov [때여름], rax
+        call 볼글
+        cmp al, ','
+        je 3f
+        call 시분초
+        jc 표준
+        neg rax
+        mov [때여름], rax
+        call 볼글
+        cmp al, ','
+        jne 표준
+3:      inc r14
+        mov rax, [때표준]
+        add rax, r12
+        call 날나눔
+        cmp rax, 첫날
+        jl 표준
+        cmp rax, 끝날
+        jg 표준
+        call 날풀기
+        mov [때해], rcx
+        call 규칙때
+        jc 표준
+        sub rax, [때표준]               # 여름이 시작하는 때는 표준시로 적혀 있다
+        mov [여름시작], rax
+        call 볼글
+        cmp al, ','
+        jne 표준
+        inc r14
+        call 규칙때
+        jc 표준
+        sub rax, [때여름]               # 끝나는 때는 여름 시간으로
+        mov rdx, rax
+        mov rax, [여름시작]
+        cmp rax, rdx
+        jge 4f
+        cmp r12, rax                    # 북쪽: 시작과 끝 사이가 여름
+        jl 표준
+        cmp r12, rdx
+        jge 표준
+        jmp 5f
+4:      cmp r12, rax                    # 남쪽: 여름이 해를 넘어간다
+        jge 5f
+        cmp r12, rdx
+        jge 표준
+5:      mov rax, [때여름]
+        ret
+표준:
+        mov rax, [때표준]
         ret
 
 # ======== 글과 열의 터 ========
@@ -3151,8 +4048,11 @@ _start:
         call 붙임
         mov rax, r13
         call 붙수
-3:      cmp ebp, 까닭_수아님
+3:      cmp ebp, 까닭_날짜아님
+        je 31f
+        cmp ebp, 까닭_수아님
         jne 7f
+31:
         # 무슨 글이었는지 앞 60바이트까지 보인다. 줄바꿈 같은 것은 빈칸으로
         lea rsi, [rip + 말따옴]
         call 붙임
@@ -3268,8 +4168,10 @@ _start:
         말 까닭23, "무작위로 뽑을 범위가 거꾸로다"
         말 까닭24, "무작위 수를 얻을 수 없다"
         말 까닭25, "소수에 담기에는 너무 큰 수다"
+        말 까닭26, "날짜가 아닌 글이다. 2026-12-31 처럼 적는다"
+        말 까닭27, "날짜는 0001-01-01 부터 9999-12-31 까지다"
 
         .balign 8
 까닭표: .quad 까닭11, 까닭1, 까닭2, 까닭3, 까닭4, 까닭5, 까닭6, 까닭7
         .quad 까닭8, 까닭9, 까닭10, 까닭11, 까닭12, 까닭11, 까닭11, 까닭11
-        .quad 까닭16, 까닭17, 까닭18, 까닭19, 까닭20, 까닭21, 까닭22, 까닭23, 까닭24, 까닭25
+        .quad 까닭16, 까닭17, 까닭18, 까닭19, 까닭20, 까닭21, 까닭22, 까닭23, 까닭24, 까닭25, 까닭26, 까닭27
